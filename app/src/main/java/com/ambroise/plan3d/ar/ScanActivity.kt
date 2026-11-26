@@ -120,6 +120,17 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
 
     private class ScannedOpening(val p1: FloatArray, val p2: FloatArray, val nx: Float, val nz: Float)
 
+    /** Rayon de visée (centre de l'écran), lissé pour supprimer le tremblement de la main. */
+    private class AimRay(val o: FloatArray, val d: FloatArray) {
+        val zAxis: FloatArray get() = floatArrayOf(-d[0], -d[1], -d[2])
+        fun tx() = o[0]
+        fun ty() = o[1]
+        fun tz() = o[2]
+    }
+
+    /** Droite au sol d'un mur détecté par ARCore : point (cx, cz), normale (nx, nz), demi-longueur. */
+    private class WallLine(val cx: Float, val cz: Float, val nx: Float, val nz: Float, val half: Float)
+
     private var mode = MODE_ROOM
     @Volatile private var phase = Phase.WALLS
     @Volatile private var sub = Sub.FURNITURE
@@ -139,6 +150,20 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     @Volatile private var rightAngles = true
     @Volatile private var points: List<FloatArray> = emptyList()
     @Volatile private var floorY: Float? = null
+    @Volatile private var lockedFloor: Float? = null
+
+    // Visée stabilisée
+    private val aimO = FloatArray(3)
+    private val aimD = FloatArray(3)
+    private var aimInit = false
+    private val recentDirs = ArrayDeque<FloatArray>()
+    @Volatile private var jitterDeg = 99f
+    @Volatile private var snapKind = 0
+    @Volatile private var aimDistance = 0f
+    private var wallLines: List<WallLine> = emptyList()
+    @Volatile private var loupeOn = true
+    private lateinit var crosshair: Crosshair
+    private lateinit var loupeFrame: View
     @Volatile private var tracking = false
     @Volatile private var target: FloatArray? = null
     private var currentHit: SurfaceHit? = null
@@ -188,7 +213,12 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             true
         }
         root.addView(surface, FrameLayout.LayoutParams(-1, -1))
-        root.addView(Crosshair(this), FrameLayout.LayoutParams(-1, -1))
+        crosshair = Crosshair(this)
+        root.addView(crosshair, FrameLayout.LayoutParams(-1, -1))
+        loupeFrame = LoupeFrame(this)
+        root.addView(loupeFrame, FrameLayout.LayoutParams(loupeSizePx(), loupeSizePx(), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            rightMargin = loupeMarginPx()
+        })
 
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -264,6 +294,11 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             add(row2, Ui.button(this, "↶  Annuler", Ui.Style.DARK) { actions.add(ACT_UNDO) })
             add(row2, Ui.button(this, "✓  Terminer le scan", Ui.Style.PRIMARY) { finishScan() })
         }
+        add(row2, Ui.button(this, if (loupeOn) "🔍  Loupe" else "🔍  Loupe : non", if (loupeOn) Ui.Style.CHIP_ON else Ui.Style.DARK) {
+            loupeOn = !loupeOn
+            loupeFrame.visibility = if (loupeOn) View.VISIBLE else View.GONE
+            buildBar()
+        })
         add(row2, Ui.button(this, "✕", Ui.Style.DARK) { confirmQuit() })
         if (row1.childCount > 0) bar.addView(row1)
         bar.addView(row2)
@@ -312,22 +347,66 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         confirmQuit()
     }
 
+    private fun loupeSizePx() = Ui.dp(this, 210)
+    private fun loupeMarginPx() = Ui.dp(this, 24)
+
+    /** Viseur : blanc = en mouvement, vert = stable, vert vif avec cercle = coin ou mur détecté. */
     private class Crosshair(ctx: Context) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
         private val d = ctx.resources.displayMetrics.density
+        var state = 0
+            set(v) { if (field != v) { field = v; invalidate() } }
         override fun onDraw(canvas: Canvas) {
             val cx = width / 2f
             val cy = height / 2f
-            p.strokeWidth = 2.5f * d
-            p.color = Color.argb(140, 0, 0, 0)
-            canvas.drawCircle(cx, cy, 15f * d, p)
-            p.strokeWidth = 2f * d
-            p.color = Color.WHITE
-            canvas.drawCircle(cx, cy, 14f * d, p)
-            canvas.drawLine(cx - 24f * d, cy, cx - 8f * d, cy, p)
-            canvas.drawLine(cx + 8f * d, cy, cx + 24f * d, cy, p)
-            canvas.drawLine(cx, cy - 24f * d, cx, cy - 8f * d, p)
-            canvas.drawLine(cx, cy + 8f * d, cx, cy + 24f * d, p)
+            val col = when (state) {
+                2 -> Color.rgb(80, 230, 120)
+                1 -> Color.rgb(170, 240, 190)
+                else -> Color.WHITE
+            }
+            p.strokeWidth = 3f * d
+            p.color = Color.argb(150, 0, 0, 0)
+            canvas.drawCircle(cx, cy, 13f * d, p)
+            canvas.drawLine(cx - 26f * d, cy, cx - 6f * d, cy, p)
+            canvas.drawLine(cx + 6f * d, cy, cx + 26f * d, cy, p)
+            canvas.drawLine(cx, cy - 26f * d, cx, cy - 6f * d, p)
+            canvas.drawLine(cx, cy + 6f * d, cx, cy + 26f * d, p)
+            p.strokeWidth = 1.6f * d
+            p.color = col
+            canvas.drawCircle(cx, cy, 13f * d, p)
+            canvas.drawLine(cx - 26f * d, cy, cx - 6f * d, cy, p)
+            canvas.drawLine(cx + 6f * d, cy, cx + 26f * d, cy, p)
+            canvas.drawLine(cx, cy - 26f * d, cx, cy - 6f * d, p)
+            canvas.drawLine(cx, cy + 6f * d, cx, cy + 26f * d, p)
+            p.style = Paint.Style.FILL
+            canvas.drawCircle(cx, cy, 1.8f * d, p)
+            p.style = Paint.Style.STROKE
+            if (state == 2) {
+                p.strokeWidth = 2.5f * d
+                canvas.drawCircle(cx, cy, 22f * d, p)
+            }
+        }
+    }
+
+    /** Cadre et réticule de la loupe (l'image zoomée est dessinée par OpenGL dessous). */
+    private class LoupeFrame(ctx: Context) : View(ctx) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+        private val d = ctx.resources.displayMetrics.density
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            p.color = Color.argb(200, 255, 255, 255)
+            p.strokeWidth = 3f * d
+            canvas.drawRoundRect(1.5f * d, 1.5f * d, w - 1.5f * d, h - 1.5f * d, 14f * d, 14f * d, p)
+            p.strokeWidth = 1.2f * d
+            p.color = Color.argb(230, 255, 210, 60)
+            canvas.drawLine(w / 2f, h / 2f - 18f * d, w / 2f, h / 2f - 4f * d, p)
+            canvas.drawLine(w / 2f, h / 2f + 4f * d, w / 2f, h / 2f + 18f * d, p)
+            canvas.drawLine(w / 2f - 18f * d, h / 2f, w / 2f - 4f * d, h / 2f, p)
+            canvas.drawLine(w / 2f + 4f * d, h / 2f, w / 2f + 18f * d, h / 2f, p)
+            p.style = Paint.Style.FILL
+            canvas.drawCircle(w / 2f, h / 2f, 1.5f * d, p)
+            p.style = Paint.Style.STROKE
         }
     }
 
@@ -444,15 +523,19 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             camera.getProjectionMatrix(proj, 0, 0.05f, 60f)
             camera.getViewMatrix(view, 0)
             Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
-            val camPose = camera.displayOrientedPose
-            val camPos = floatArrayOf(camPose.tx(), camPose.ty(), camPose.tz())
+            val realPose = camera.displayOrientedPose
+            val camPos = floatArrayOf(realPose.tx(), realPose.ty(), realPose.tz())
+            val camPose = updateAim(realPose)
 
-            if (mode == MODE_MEASURE || anchors.isEmpty()) updateFloor(s)
+            if (lockedFloor == null && (mode == MODE_MEASURE || anchors.isEmpty())) updateFloor(s)
+            if (mode == MODE_ROOM && phase == Phase.WALLS) updateWallLines(s)
 
             val current = cornerPositions()
             currentHit = null
+            snapKind = 0
             val tgt: FloatArray? = computeTarget(frame, camPose, current)
             target = tgt
+            aimDistance = if (tgt != null) sqrt((tgt[0] - aimO[0]) * (tgt[0] - aimO[0]) + (tgt[1] - aimO[1]) * (tgt[1] - aimO[1]) + (tgt[2] - aimO[2]) * (tgt[2] - aimO[2])) else 0f
 
             while (true) {
                 val a = actions.poll() ?: break
@@ -474,20 +557,32 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                 Sub.CEILING -> emptyList()
             }
             drawOverlay(pts, tgt, camPos)
+            if (loupeOn) {
+                val l = loupeSizePx().toFloat()
+                val left = vw - l - loupeMarginPx()
+                val top = (vh - l) / 2f
+                val zoom = 3.5f
+                bg.drawLoupe(
+                    frame,
+                    left / vw * 2f - 1f, 1f - (top + l) / vh * 2f, (left + l) / vw * 2f - 1f, 1f - top / vh * 2f,
+                    l / vw / zoom, l / vh / zoom
+                )
+            }
             updateUi()
         } catch (t: Throwable) {
             Log.e(TAG, "Erreur AR", t)
         }
     }
 
-    private fun computeTarget(frame: Frame, camPose: Pose, current: List<FloatArray>): FloatArray? {
+    private fun computeTarget(frame: Frame, camPose: AimRay, current: List<FloatArray>): FloatArray? {
         if (mode == MODE_MEASURE) return measureTarget(frame, camPose)
         if (phase == Phase.WALLS) return roomTarget(camPose, current)
         return when (sub) {
             Sub.FURNITURE -> {
                 if (furnPts.size < 3) floorTarget(camPose, current)
                 else {
-                    pendingHeight = heightTarget(camPose, current)
+                    val h = heightTarget(camPose, current)
+                    pendingHeight = if (abs(h - pendingHeight) > 0.15f) h else pendingHeight + (h - pendingHeight) * 0.35f
                     null
                 }
             }
@@ -522,7 +617,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             .map { val p = it.pose; floatArrayOf(p.tx(), p.ty(), p.tz()) }
 
     /** Hauteur du sol : celle des coins de la pièce si elle existe, sinon le plan horizontal le plus bas. */
-    private fun floorLevel(corners: List<FloatArray>): Float? = if (corners.isNotEmpty()) corners[0][1] else floorY
+    private fun floorLevel(corners: List<FloatArray>): Float? = if (corners.isNotEmpty()) corners[0][1] else (lockedFloor ?: floorY)
 
     private fun ceilingHeight(): Float = measuredCeiling ?: 2.5f
 
@@ -531,6 +626,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             if (tgt != null) addPoint(s, tgt, current)
             return
         }
+        if (current.isEmpty() && lockedFloor == null && floorY != null && tgt != null) lockedFloor = floorY
         when (sub) {
             Sub.FURNITURE -> addFurniturePoint(frame, tgt, current)
             Sub.ELEMENT -> addElementPoint(frame, tgt, current)
@@ -633,13 +729,99 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             val y = pl.centerPose.ty()
             if (minY == null || y < minY) minY = y
         }
-        if (minY != null) floorY = minY
+        if (minY != null) {
+            val cur = floorY
+            floorY = if (cur == null || abs(minY - cur) > 0.08f) minY else cur * 0.85f + minY * 0.15f
+        }
+    }
+
+    /** Lisse la direction de visée : très fort quand la tablette est presque immobile, faible quand on la déplace. */
+    private fun updateAim(pose: Pose): AimRay {
+        val z = pose.zAxis
+        var dx = -z[0]
+        var dy = -z[1]
+        var dz = -z[2]
+        val l = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-6f)
+        dx /= l; dy /= l; dz /= l
+        if (!aimInit) {
+            aimO[0] = pose.tx(); aimO[1] = pose.ty(); aimO[2] = pose.tz()
+            aimD[0] = dx; aimD[1] = dy; aimD[2] = dz
+            aimInit = true
+        } else {
+            val dot = (aimD[0] * dx + aimD[1] * dy + aimD[2] * dz).coerceIn(-1f, 1f)
+            val ang = kotlin.math.acos(dot)
+            val alpha = if (ang > 0.05f) 0.85f else (0.08f + ang * 14f).coerceIn(0.08f, 0.6f)
+            aimD[0] += (dx - aimD[0]) * alpha
+            aimD[1] += (dy - aimD[1]) * alpha
+            aimD[2] += (dz - aimD[2]) * alpha
+            val n = sqrt(aimD[0] * aimD[0] + aimD[1] * aimD[1] + aimD[2] * aimD[2]).coerceAtLeast(1e-6f)
+            aimD[0] /= n; aimD[1] /= n; aimD[2] /= n
+            val beta = maxOf(alpha, 0.35f)
+            aimO[0] += (pose.tx() - aimO[0]) * beta
+            aimO[1] += (pose.ty() - aimO[1]) * beta
+            aimO[2] += (pose.tz() - aimO[2]) * beta
+        }
+        recentDirs.addLast(floatArrayOf(dx, dy, dz))
+        while (recentDirs.size > 14) recentDirs.removeFirst()
+        var maxAng = 0f
+        for (r in recentDirs) {
+            val dd = (r[0] * aimD[0] + r[1] * aimD[1] + r[2] * aimD[2]).coerceIn(-1f, 1f)
+            maxAng = maxOf(maxAng, kotlin.math.acos(dd))
+        }
+        jitterDeg = Geo.deg(maxAng)
+        return AimRay(aimO.copyOf(), aimD.copyOf())
+    }
+
+    /** Murs repérés par ARCore (plans verticaux), réduits à leur droite au sol, pour aimanter les coins. */
+    private fun updateWallLines(s: Session) {
+        val out = ArrayList<WallLine>()
+        for (pl in s.getAllTrackables(Plane::class.java)) {
+            if (pl.trackingState != TrackingState.TRACKING || pl.subsumedBy != null || pl.type != Plane.Type.VERTICAL) continue
+            val c = pl.centerPose
+            val n = c.yAxis
+            var nx = n[0]
+            var nz = n[2]
+            val l = sqrt(nx * nx + nz * nz)
+            if (l < 0.5f) continue
+            nx /= l; nz /= l
+            out.add(WallLine(c.tx(), c.tz(), nx, nz, maxOf(pl.extentX, pl.extentZ) / 2f))
+        }
+        wallLines = out
+    }
+
+    /** Aimante un point au sol sur un mur détecté (à 5 cm près) ou sur l'angle de deux murs (à 9 cm près). */
+    private fun snapToDetectedWalls(px: Float, pz: Float): FloatArray? {
+        val near = wallLines.mapNotNull { w ->
+            val dist = (px - w.cx) * w.nx + (pz - w.cz) * w.nz
+            val along = abs((px - w.cx) * (-w.nz) + (pz - w.cz) * w.nx)
+            if (abs(dist) < 0.09f && along < w.half + 0.6f) Pair(w, dist) else null
+        }.sortedBy { abs(it.second) }
+        if (near.size >= 2) {
+            for (i in near.indices) for (j in i + 1 until near.size) {
+                val a = near[i].first
+                val b = near[j].first
+                val det = a.nx * b.nz - a.nz * b.nx
+                if (abs(det) < 0.5f) continue
+                val ca = a.nx * a.cx + a.nz * a.cz
+                val cb = b.nx * b.cx + b.nz * b.cz
+                val x = (ca * b.nz - cb * a.nz) / det
+                val z = (a.nx * cb - b.nx * ca) / det
+                if (hypot(x - px, z - pz) < 0.12f) {
+                    snapKind = 2
+                    return floatArrayOf(x, z)
+                }
+            }
+        }
+        val first = near.firstOrNull() ?: return null
+        if (abs(first.second) > 0.05f) return null
+        snapKind = 1
+        return floatArrayOf(px - first.first.nx * first.second, pz - first.first.nz * first.second)
     }
 
     // ------------------------------------------------------------------ visée
 
     /** Intersection du rayon central avec un plan [px, py, pz, nx, ny, nz]. */
-    private fun rayPlane(camPose: Pose, plane: FloatArray): FloatArray? {
+    private fun rayPlane(camPose: AimRay, plane: FloatArray): FloatArray? {
         val z = camPose.zAxis
         val dx = -z[0]
         val dy = -z[1]
@@ -657,7 +839,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     }
 
     /** Surface visée : murs, sol et plafond de la pièce scannée ; à défaut, surfaces détectées par ARCore. */
-    private fun surfaceHit(frame: Frame, camPose: Pose, corners: List<FloatArray>): SurfaceHit? {
+    private fun surfaceHit(frame: Frame, camPose: AimRay, corners: List<FloatArray>): SurfaceHit? {
         val fy = floorLevel(corners)
         if (corners.size >= 3 && fy != null) {
             val z = camPose.zAxis
@@ -709,7 +891,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             return best
         }
         // Sans pièce scannée : surfaces détectées par ARCore
-        val hits = frame.hitTest(vw / 2f, vh / 2f)
+        val hits = frame.hitTest(camPose.o, 0, camPose.d, 0)
         for (h in hits) {
             val tr = h.trackable
             val p = h.hitPose
@@ -742,7 +924,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     }
 
     /** Intersection du centre de l'écran avec le plan du sol. */
-    private fun floorHit(camPose: Pose, fy: Float): FloatArray? {
+    private fun floorHit(camPose: AimRay, fy: Float): FloatArray? {
         val z = camPose.zAxis
         val dx = -z[0]
         val dy = -z[1]
@@ -753,22 +935,24 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         return floatArrayOf(camPose.tx() + dx * t, fy, camPose.tz() + dz * t)
     }
 
-    private fun floorTarget(camPose: Pose, corners: List<FloatArray>): FloatArray? {
+    private fun floorTarget(camPose: AimRay, corners: List<FloatArray>): FloatArray? {
         val fy = floorLevel(corners) ?: return null
         return floorHit(camPose, fy)
     }
 
     /** Point visé au sol pour les coins de la pièce (aimantation au 1er coin et aux angles droits). */
-    private fun roomTarget(camPose: Pose, pts: List<FloatArray>): FloatArray? {
+    private fun roomTarget(camPose: AimRay, pts: List<FloatArray>): FloatArray? {
         val fy = floorLevel(pts) ?: return null
         val hit = floorHit(camPose, fy) ?: return null
         var px = hit[0]
         var pz = hit[2]
         val n = pts.size
         if (n >= 3 && hypot(px - pts[0][0], pz - pts[0][2]) < 0.2f) {
+            snapKind = 2
             return floatArrayOf(pts[0][0], fy, pts[0][2])
         }
-        if (rightAngles && n >= 2) {
+        snapToDetectedWalls(px, pz)?.let { px = it[0]; pz = it[1] }
+        if (rightAngles && n >= 2 && snapKind != 2) {
             val a0 = atan2(pts[1][2] - pts[0][2], pts[1][0] - pts[0][0])
             val prev = pts[n - 1]
             val ang = atan2(pz - prev[2], px - prev[0])
@@ -785,7 +969,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     }
 
     /** Hauteur du meuble : le centre de l'écran vise le bord supérieur de la face avant (plan vertical passant par A et B). */
-    private fun heightTarget(camPose: Pose, corners: List<FloatArray>): Float {
+    private fun heightTarget(camPose: AimRay, corners: List<FloatArray>): Float {
         val fy = floorLevel(corners) ?: return pendingHeight
         val a = furnPts[0]
         val b = furnPts[1]
@@ -798,8 +982,8 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         return (p[1] - fy).coerceIn(0.01f, 3.2f)
     }
 
-    private fun measureTarget(frame: Frame, camPose: Pose): FloatArray? {
-        val hits = frame.hitTest(vw / 2f, vh / 2f)
+    private fun measureTarget(frame: Frame, camPose: AimRay): FloatArray? {
+        val hits = frame.hitTest(camPose.o, 0, camPose.d, 0)
         var best: HitResult? = null
         for (h in hits) {
             val tr = h.trackable
@@ -1336,8 +1520,18 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             if (pts.size >= 3) info.append("Total : ${fmt(total)}")
             if (pts.isEmpty()) info.append("Les points se posent à l'endroit visé par la croix.")
         }
+        if (tracking && tgt != null) {
+            val prec = StringBuilder()
+            if (snapKind == 2) prec.append("Coin détecté ✓") else if (snapKind == 1) prec.append("Mur détecté ✓")
+            else if (jitterDeg < 0.35f) prec.append("Visée stable ✓") else prec.append("Stabilise la tablette…")
+            if (aimDistance > 3.2f) prec.append("   ·   Rapproche-toi pour plus de précision (${String.format(Locale.FRANCE, "%.1f", aimDistance)} m)")
+            if (info.isNotEmpty()) info.append("\n")
+            info.append(prec)
+        }
+        val chState = if (snapKind == 2 || snapKind == 1) 2 else if (jitterDeg < 0.35f) 1 else 0
         val infoStr = info.toString().trimEnd()
         runOnUiThread {
+            crosshair.state = chState
             statusText.text = status
             infoText.text = infoStr
             infoText.visibility = if (infoStr.isEmpty()) View.GONE else View.VISIBLE

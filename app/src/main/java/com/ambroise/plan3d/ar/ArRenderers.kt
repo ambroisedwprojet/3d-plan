@@ -56,6 +56,44 @@ class BackgroundRenderer {
         uTex = GLES20.glGetUniformLocation(program, "uTex")
     }
 
+    private val loupeNdc: FloatBuffer = GlUtil.floatBuffer(8)
+    private val loupeSrc: FloatBuffer = GlUtil.floatBuffer(8)
+    private val loupeTex: FloatBuffer = GlUtil.floatBuffer(8)
+
+    /**
+     * Loupe : agrandit la zone autour du centre de l'écran (demi-taille halfW × halfH en coordonnées NDC)
+     * et la dessine dans le rectangle (x0, y0) – (x1, y1), y0 étant le bas.
+     */
+    fun drawLoupe(frame: Frame, x0: Float, y0: Float, x1: Float, y1: Float, halfW: Float, halfH: Float) {
+        if (frame.timestamp == 0L) return
+        loupeSrc.position(0)
+        loupeSrc.put(floatArrayOf(-halfW, -halfH, halfW, -halfH, -halfW, halfH, halfW, halfH))
+        loupeSrc.position(0)
+        loupeTex.position(0)
+        frame.transformCoordinates2d(
+            Coordinates2d.OPENGL_NORMALIZED_DEVICE_COORDINATES, loupeSrc,
+            Coordinates2d.TEXTURE_NORMALIZED, loupeTex
+        )
+        loupeNdc.position(0)
+        loupeNdc.put(floatArrayOf(x0, y0, x1, y0, x0, y1, x1, y1))
+        loupeNdc.position(0)
+        loupeTex.position(0)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+        GLES20.glUseProgram(program)
+        GLES20.glUniform1i(uTex, 0)
+        GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, loupeNdc)
+        GLES20.glEnableVertexAttribArray(aTex)
+        GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 0, loupeTex)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glDisableVertexAttribArray(aPos)
+        GLES20.glDisableVertexAttribArray(aTex)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+    }
+
     fun draw(frame: Frame) {
         if (frame.hasDisplayGeometryChanged()) {
             quadNdc.position(0)
