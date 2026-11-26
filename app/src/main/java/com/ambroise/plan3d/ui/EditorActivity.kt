@@ -335,6 +335,7 @@ class EditorActivity : Activity() {
             Ui.button(this, "📐  Aux dimensions…") { manualRoomDialog() },
             Ui.button(this, "📷  Scanner", Ui.Style.PRIMARY) { startScan(ScanActivity.MODE_ROOM) }
         )
+        addButtons(Ui.button(this, "🛋️  Scanner seulement des meubles") { startScan(ScanActivity.MODE_ROOM, furnitureOnly = true) })
 
         add(Ui.section(this, "Réglages"))
         add(Ui.numberField(this, "Hauteur sous plafond", state.project.wallHeight * 100f, "cm") { v ->
@@ -604,8 +605,10 @@ class EditorActivity : Activity() {
             .show()
     }
 
-    private fun startScan(mode: Int) {
-        val i = Intent(this, ScanActivity::class.java).putExtra(ScanActivity.EXTRA_MODE, mode)
+    private fun startScan(mode: Int, furnitureOnly: Boolean = false) {
+        val i = Intent(this, ScanActivity::class.java)
+            .putExtra(ScanActivity.EXTRA_MODE, mode)
+            .putExtra(ScanActivity.EXTRA_START_FURNITURE, furnitureOnly)
         if (mode == ScanActivity.MODE_ROOM) {
             @Suppress("DEPRECATION")
             startActivityForResult(i, REQ_SCAN)
@@ -617,27 +620,73 @@ class EditorActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQ_SCAN || resultCode != RESULT_OK || data == null) return
-        val arr = data.getFloatArrayExtra(ScanActivity.RES_CORNERS) ?: return
-        val h = data.getFloatExtra(ScanActivity.RES_HEIGHT, 2.5f)
+        val arr = data.getFloatArrayExtra(ScanActivity.RES_CORNERS) ?: FloatArray(0)
+        val h = data.getFloatExtra(ScanActivity.RES_HEIGHT, 0f)
+        val geom = data.getFloatArrayExtra(ScanActivity.RES_FURN) ?: FloatArray(0)
+        val types = data.getStringArrayExtra(ScanActivity.RES_FURN_TYPES) ?: emptyArray()
+        val colors = data.getIntArrayExtra(ScanActivity.RES_FURN_COLORS) ?: IntArray(0)
+
         val pts = ArrayList<Vec2>()
         var i = 0
         while (i + 1 < arr.size) {
             pts.add(Vec2(arr[i], arr[i + 1]))
             i += 2
         }
-        if (pts.size < 3) return
-        val minX = pts.minOf { it.x }
-        val minY = pts.minOf { it.y }
-        val origin = state.freeOrigin()
-        val placed = pts.map { Vec2(it.x - minX + origin.x, it.y - minY + origin.y) }
+        val hasRoom = pts.size >= 3
+        val count = minOf(geom.size / 6, types.size)
+        if (!hasRoom && count == 0) return
+
+        // Tout ce qui a été scanné garde ses positions relatives ; on choisit seulement où le poser.
+        val all = ArrayList<Vec2>(pts)
+        for (k in 0 until count) all.add(Vec2(geom[k * 6], geom[k * 6 + 1]))
+        val minX = all.minOf { it.x }
+        val minY = all.minOf { it.y }
+        val shift: Vec2 = if (hasRoom) {
+            val o = state.freeOrigin()
+            Vec2(o.x - minX, o.y - minY)
+        } else {
+            val room = state.project.rooms().maxByOrNull { it.area }
+            if (room != null) {
+                val maxX = all.maxOf { it.x }
+                val maxY = all.maxOf { it.y }
+                val c = room.centroid
+                Vec2(c.x - (minX + maxX) / 2f, c.y - (minY + maxY) / 2f)
+            } else {
+                val o = state.freeOrigin()
+                Vec2(o.x - minX, o.y - minY)
+            }
+        }
+
+        val placed = pts.map { it + shift }
         edit {
-            state.project.wallHeight = h
-            state.addPolygon(placed)
+            if (hasRoom) {
+                if (h > 0f) state.project.wallHeight = h
+                state.addPolygon(placed)
+            }
+            for (k in 0 until count) {
+                val t = FurnitureCatalog.byId(types[k])
+                val color = if (k < colors.size && colors[k] != 0) colors[k] else t.color
+                val color2 = if (k < colors.size && colors[k] != 0) Palette.mix(color, Color.WHITE, 0.2f) else t.color2
+                state.project.furniture.add(
+                    Furniture(
+                        state.project.newId(), t.id,
+                        geom[k * 6] + shift.x, geom[k * 6 + 1] + shift.y, geom[k * 6 + 2],
+                        geom[k * 6 + 3], geom[k * 6 + 4], geom[k * 6 + 5].coerceAtLeast(0.01f),
+                        color, color2, false, 0f
+                    )
+                )
+            }
         }
         state.setTool(Tool.SELECT)
         plan.fitToProject()
         scene.fitCamera()
-        Ui.toast(this, "Pièce ajoutée : ${Geo.area(kotlin.math.abs(Geo.polygonArea(placed)))}")
+        val parts = ArrayList<String>()
+        if (hasRoom) parts.add("pièce de ${Geo.area(kotlin.math.abs(Geo.polygonArea(placed)))}")
+        if (count > 0) parts.add("$count meuble(s)")
+        Ui.toast(this, "Ajouté : " + parts.joinToString(" + "))
+        if (!hasRoom && count > 0) {
+            Ui.toast(this, "Glisse les meubles pour les placer exactement dans la pièce")
+        }
     }
 
     private fun showExportMenu(anchor: View) {

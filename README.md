@@ -1,10 +1,11 @@
-# Plan 3D — v0.1 (version 1)
+# Plan 3D — v0.2
 
 Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augmentée, dessiner son plan au S Pen, le voir en 3D en temps réel et réagencer les meubles.
 
 ## Ce que contient la v1
 
 - **Scan AR de la pièce** (ARCore) : la tablette détecte le sol, tu vises chaque coin au ras du sol, les murs apparaissent en aperçu. Option « angles droits », puis hauteur sous plafond → la pièce est ajoutée au plan.
+- **Scan des meubles** : après les murs (ou seuls), on vise les 2 coins avant et 1 coin arrière au sol, puis le dessus du meuble. L'appli mesure largeur, profondeur et hauteur, prend sa couleur à la caméra, devine son type (à confirmer) et en fait un objet 3D séparé, découpé en pièces, à sa vraie place dans la pièce.
 - **Mètre AR** : mesure de distances entre des points visés (sol, murs, meubles).
 - **Plan 2D au S Pen** : murs, pièces rectangulaires, portes, fenêtres, gomme, mesure. Aimantation aux angles, aux murs et à 45°. Cotes automatiques, détection des pièces fermées et surface en m². Saisie des dimensions à la main.
 - **S Pen** : le stylet dessine, les doigts déplacent et zooment, la paume est ignorée. Bouton du S Pen maintenu = gomme. Option « dessin au doigt ».
