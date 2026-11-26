@@ -140,7 +140,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
                     overlayStroke.strokeWidth = max(4f * dp, 0.12f * tr.scale)
                     overlayStroke.pathEffect = null
                     c.drawLine(tr.sx(a.x), tr.sy(a.y), tr.sx(b.x), tr.sy(b.y), overlayStroke)
-                    label(c, Geo.meters(a.dist(b)), (tr.sx(a.x) + tr.sx(b.x)) / 2f, (tr.sy(a.y) + tr.sy(b.y)) / 2f - 14f * dp)
+                    label(c, Geo.length(a.dist(b)), (tr.sx(a.x) + tr.sx(b.x)) / 2f, (tr.sy(a.y) + tr.sy(b.y)) / 2f - 14f * dp)
                 }
                 Tool.ROOM -> {
                     overlayStroke.color = Palette.ACCENT
@@ -150,7 +150,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
                     overlayStroke.pathEffect = null
                     val wM = abs(b.x - a.x)
                     val hM = abs(b.y - a.y)
-                    label(c, "${Geo.meters(wM)} × ${Geo.meters(hM)}  ·  ${Geo.area(wM * hM)}", (tr.sx(a.x) + tr.sx(b.x)) / 2f, (tr.sy(a.y) + tr.sy(b.y)) / 2f)
+                    label(c, "${Geo.cm(wM)} × ${Geo.cm(hM)} cm  ·  ${Geo.area(wM * hM)}", (tr.sx(a.x) + tr.sx(b.x)) / 2f, (tr.sy(a.y) + tr.sy(b.y)) / 2f)
                 }
                 else -> {}
             }
@@ -166,7 +166,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
             overlayFill.color = Palette.DANGER
             c.drawCircle(tr.sx(ma.x), tr.sy(ma.y), 4f * dp, overlayFill)
             c.drawCircle(tr.sx(mb.x), tr.sy(mb.y), 4f * dp, overlayFill)
-            label(c, Geo.meters(ma.dist(mb)), (tr.sx(ma.x) + tr.sx(mb.x)) / 2f, (tr.sy(ma.y) + tr.sy(mb.y)) / 2f - 12f * dp)
+            label(c, Geo.length(ma.dist(mb)), (tr.sx(ma.x) + tr.sx(mb.x)) / 2f, (tr.sy(ma.y) + tr.sy(mb.y)) / 2f - 12f * dp)
         }
     }
 

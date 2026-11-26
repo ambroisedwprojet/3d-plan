@@ -444,7 +444,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         overlay.end()
     }
 
-    private fun fmt(m: Float) = String.format(Locale.FRANCE, "%.2f m", m)
+    private fun fmt(m: Float) = String.format(Locale.FRANCE, "%.0f cm", m * 100f)
 
     private fun updateUi() {
         val now = SystemClock.uptimeMillis()
@@ -522,14 +522,14 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         val area = abs(Geo.polygonArea(plan))
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText("2.50")
+            setText("250")
             setSelectAllOnFocus(true)
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(Ui.dp(this@ScanActivity, 22), Ui.dp(this@ScanActivity, 8), Ui.dp(this@ScanActivity, 22), 0)
             addView(TextView(this@ScanActivity).apply {
-                text = "${pts.size} murs · surface ≈ ${Geo.area(area)}\n\nHauteur sous plafond (m) :"
+                text = "${pts.size} murs · surface ≈ ${Geo.area(area)}\n\nHauteur sous plafond (cm) :"
                 textSize = 15f
             })
             addView(input)
@@ -538,7 +538,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             .setTitle("Créer la pièce")
             .setView(box)
             .setPositiveButton("Créer") { _, _ ->
-                val h = input.text.toString().replace(',', '.').toFloatOrNull()?.coerceIn(1.8f, 6f) ?: 2.5f
+                val h = (input.text.toString().replace(',', '.').toFloatOrNull()?.div(100f))?.coerceIn(1.8f, 6f) ?: 2.5f
                 setResult(RESULT_OK, Intent().putExtra(RES_CORNERS, out).putExtra(RES_HEIGHT, h))
                 finish()
             }

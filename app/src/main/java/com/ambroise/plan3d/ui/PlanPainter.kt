@@ -253,7 +253,7 @@ class PlanPainter(private val dp: Float) {
             if (ang > 90f || ang < -90f) ang += 180f
             c.save()
             c.rotate(ang, mx, my)
-            c.drawText(Geo.meters(len), mx, my + 4f * dp, text)
+            c.drawText(Geo.length(len), mx, my + 4f * dp, text)
             c.restore()
         }
     }
@@ -274,7 +274,7 @@ class PlanPainter(private val dp: Float) {
         c.drawLine(x + px, y - 5f * dp, x + px, y + 5f * dp, stroke)
         text.color = Palette.ROOM_TEXT
         text.textSize = 11f * dp
-        c.drawText(if (meters < 1f) "${(meters * 100).toInt()} cm" else "${meters.toInt()} m", x + px / 2f, y - 8f * dp, text)
+        c.drawText("${(meters * 100f).toInt()} cm", x + px / 2f, y - 8f * dp, text)
     }
 
     fun distancePx(a: Vec2, b: Vec2, t: PlanTransform): Float = hypot(t.sx(a.x) - t.sx(b.x), t.sy(a.y) - t.sy(b.y))

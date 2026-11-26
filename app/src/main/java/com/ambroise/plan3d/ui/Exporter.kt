@@ -125,7 +125,7 @@ object Exporter {
         }
         y += 4f
         c.drawText("Surface totale : ${Geo.area(p.totalArea())}", x, y, body); y += 14f
-        c.drawText("Hauteur sous plafond : ${Geo.meters(p.wallHeight)}", x, y, body); y += 24f
+        c.drawText("Hauteur sous plafond : ${Geo.length(p.wallHeight)}", x, y, body); y += 24f
 
         c.drawText("MOBILIER", x, y, head); y += 16f
         if (p.furniture.isEmpty()) { c.drawText("Aucun meuble", x, y, body); y += 14f }

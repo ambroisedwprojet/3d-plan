@@ -166,7 +166,8 @@ object Geo {
         return a
     }
 
-    fun meters(m: Float): String = String.format(Locale.FRANCE, "%.2f m", m)
+    /** Longueur affichée en centimètres. */
+    fun length(m: Float): String = String.format(Locale.FRANCE, "%.0f cm", m * 100f)
     fun cm(m: Float): String = String.format(Locale.FRANCE, "%.0f", m * 100f)
     fun area(a: Float): String = String.format(Locale.FRANCE, "%.1f m²", a)
 }

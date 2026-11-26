@@ -530,7 +530,7 @@ class EditorActivity : Activity() {
             i += 3
         }
         add(Ui.section(this, "Mesures"))
-        add(Ui.text(this, "Surface : ${Geo.area(r.area)}\nPérimètre : ${Geo.meters(r.perimeter)}\nVolume : ${String.format(Locale.FRANCE, "%.1f m³", r.area * state.project.wallHeight)}", 15f), 0)
+        add(Ui.text(this, "Surface : ${Geo.area(r.area)}\nPérimètre : ${Geo.length(r.perimeter)}\nVolume : ${String.format(Locale.FRANCE, "%.1f m³", r.area * state.project.wallHeight)}", 15f), 0)
     }
 
     private fun renameRoom(r: RoomDetector.Face, n: String) {
@@ -574,22 +574,22 @@ class EditorActivity : Activity() {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setSelectAllOnFocus(true)
         }
-        val wIn = field("Largeur (m)", "4")
-        val lIn = field("Longueur (m)", "3.5")
+        val wIn = field("Largeur (cm)", "400")
+        val lIn = field("Longueur (cm)", "350")
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(8), dp(22), 0)
-            addView(Ui.text(this@EditorActivity, "Largeur (m)", 13f, Palette.TEXT_SOFT))
+            addView(Ui.text(this@EditorActivity, "Largeur (cm)", 13f, Palette.TEXT_SOFT))
             addView(wIn)
-            addView(Ui.text(this@EditorActivity, "Longueur (m)", 13f, Palette.TEXT_SOFT))
+            addView(Ui.text(this@EditorActivity, "Longueur (cm)", 13f, Palette.TEXT_SOFT))
             addView(lIn)
         }
         AlertDialog.Builder(this)
             .setTitle("Pièce rectangulaire")
             .setView(box)
             .setPositiveButton("Créer") { _, _ ->
-                val w = wIn.text.toString().replace(',', '.').toFloatOrNull()
-                val l = lIn.text.toString().replace(',', '.').toFloatOrNull()
+                val w = wIn.text.toString().replace(',', '.').toFloatOrNull()?.div(100f)
+                val l = lIn.text.toString().replace(',', '.').toFloatOrNull()?.div(100f)
                 if (w == null || l == null || w < 0.3f || l < 0.3f) {
                     Ui.toast(this, "Dimensions invalides")
                 } else {
