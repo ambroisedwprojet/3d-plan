@@ -1,0 +1,676 @@
+package com.ambroise.plan3d.ui
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.ScrollView
+import android.widget.TextView
+import com.ambroise.plan3d.ar.ScanActivity
+import com.ambroise.plan3d.editor.EditorState
+import com.ambroise.plan3d.editor.Selection
+import com.ambroise.plan3d.editor.Tool
+import com.ambroise.plan3d.gl.Camera3D
+import com.ambroise.plan3d.gl.Scene3DView
+import com.ambroise.plan3d.model.Furniture
+import com.ambroise.plan3d.model.FurnitureCatalog
+import com.ambroise.plan3d.model.Geo
+import com.ambroise.plan3d.model.Opening
+import com.ambroise.plan3d.model.OpeningType
+import com.ambroise.plan3d.model.ProjectStore
+import com.ambroise.plan3d.model.RoomDetector
+import com.ambroise.plan3d.model.Vec2
+import com.ambroise.plan3d.model.Wall
+import java.util.Locale
+
+class EditorActivity : Activity() {
+
+    companion object {
+        const val EXTRA_ID = "projectId"
+        const val EXTRA_AUTO_SCAN = "autoScan"
+        private const val REQ_SCAN = 21
+    }
+
+    private lateinit var store: ProjectStore
+    private lateinit var state: EditorState
+    private lateinit var plan: PlanView
+    private lateinit var planBox: FrameLayout
+    private lateinit var scene: Scene3DView
+    private lateinit var sceneBox: FrameLayout
+    private lateinit var divider: View
+    private lateinit var panel: LinearLayout
+    private lateinit var titleView: TextView
+    private lateinit var undoBtn: Button
+    private lateinit var redoBtn: Button
+    private lateinit var cutBtn: Button
+    private val toolButtons = LinkedHashMap<Tool, Button>()
+    private val viewButtons = ArrayList<Button>()
+    private val camButtons = ArrayList<Pair<Camera3D.Mode, Button>>()
+    private var viewMode = 2
+    private val handler = Handler(Looper.getMainLooper())
+    private val saveTask = Runnable { store.save(state.project) }
+
+    private fun dp(v: Int) = Ui.dp(this, v)
+
+    // ================================================================== construction
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        store = ProjectStore(this)
+        val id = intent.getStringExtra(EXTRA_ID)
+        val project = (if (id != null) store.load(id) else null) ?: store.create("Nouveau projet")
+        state = EditorState(project)
+        state.setTool(if (project.walls.isEmpty()) Tool.ROOM else Tool.SELECT)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.BG)
+        }
+        root.addView(buildTopBar(), Ui.lp(-1, dp(60)))
+
+        val body = Ui.row(this).apply { gravity = Gravity.NO_GRAVITY }
+        body.addView(buildToolbar(), Ui.lp(dp(96), -1))
+
+        val content = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        plan = PlanView(this, state)
+        planBox = FrameLayout(this)
+        planBox.addView(plan, FrameLayout.LayoutParams(-1, -1))
+        planBox.addView(
+            Ui.button(this, "⤢  Recentrer", Ui.Style.SECONDARY) { plan.fitToProject() },
+            FrameLayout.LayoutParams(-2, dp(40), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(10), dp(10), 0) }
+        )
+        content.addView(planBox, Ui.lp(0, -1, 1f))
+        divider = View(this).apply { setBackgroundColor(Palette.LINE) }
+        content.addView(divider, Ui.lp(dp(2), -1))
+        sceneBox = buildSceneBox()
+        content.addView(sceneBox, Ui.lp(0, -1, 1f))
+        body.addView(content, Ui.lp(0, -1, 1f))
+
+        val scroll = ScrollView(this).apply { setBackgroundColor(Palette.PANEL); isFillViewport = true }
+        panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(6), dp(18), dp(24))
+        }
+        scroll.addView(panel, FrameLayout.LayoutParams(-1, -2))
+        body.addView(scroll, Ui.lp(dp(310), -1))
+        root.addView(body, Ui.lp(-1, 0, 1f))
+        setContentView(root)
+
+        state.changeListeners.add {
+            plan.invalidate()
+            scene.rebuild()
+            scheduleSave()
+            refreshUndo()
+        }
+        state.selectionListeners.add {
+            plan.invalidate()
+            scene.rebuild()
+            rebuildPanel()
+        }
+        state.toolListeners.add {
+            refreshTools()
+            rebuildPanel()
+            if (state.tool != Tool.MEASURE) plan.clearMeasure()
+        }
+
+        scene.rebuild()
+        scene.fitCamera()
+        refreshTools()
+        refreshUndo()
+        applyViewMode()
+        rebuildPanel()
+
+        if (intent.getBooleanExtra(EXTRA_AUTO_SCAN, false) && savedInstanceState == null) {
+            handler.postDelayed({ startScan(ScanActivity.MODE_ROOM) }, 300)
+        }
+    }
+
+    private fun buildTopBar(): View {
+        val bar = Ui.row(this).apply {
+            setBackgroundColor(Palette.BAR)
+            setPadding(dp(8), 0, dp(10), 0)
+        }
+        fun add(v: View, w: Int = -2) = bar.addView(v, Ui.lp(w, dp(44)).apply { leftMargin = dp(6) })
+
+        add(Ui.button(this, "‹  Projets", Ui.Style.DARK) { finish() })
+        titleView = Ui.text(this, state.project.name, 18f, Color.WHITE, true).apply {
+            setPadding(dp(14), 0, dp(8), 0)
+            gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener { renameProject() }
+        }
+        bar.addView(titleView, Ui.lp(0, -1, 1f))
+
+        undoBtn = Ui.button(this, "↶", Ui.Style.DARK) { if (state.undo()) rebuildPanel() }
+        redoBtn = Ui.button(this, "↷", Ui.Style.DARK) { if (state.redo()) rebuildPanel() }
+        undoBtn.textSize = 20f
+        redoBtn.textSize = 20f
+        add(undoBtn, dp(54))
+        add(redoBtn, dp(54))
+
+        val seg = Ui.row(this).apply { background = Ui.rounded(Color.argb(46, 255, 255, 255), dp(12).toFloat()) }
+        listOf("2D", "3D", "2D + 3D").forEachIndexed { i, label ->
+            val b = Ui.button(this, label, Ui.Style.TOOL) { viewMode = i; applyViewMode() }
+            viewButtons.add(b)
+            seg.addView(b, Ui.lp(-2, -1))
+        }
+        bar.addView(seg, Ui.lp(-2, dp(44)).apply { leftMargin = dp(14); rightMargin = dp(8) })
+
+        add(Ui.button(this, "📷  Scanner", Ui.Style.PRIMARY) { startScan(ScanActivity.MODE_ROOM) })
+        add(Ui.button(this, "📏  Mètre AR", Ui.Style.DARK) { startScan(ScanActivity.MODE_MEASURE) })
+        lateinit var exportBtn: Button
+        exportBtn = Ui.button(this, "⤓  Exporter", Ui.Style.DARK) { showExportMenu(exportBtn) }
+        add(exportBtn)
+        return bar
+    }
+
+    private fun buildToolbar(): View {
+        val scroll = ScrollView(this).apply { setBackgroundColor(Palette.BAR) }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+        }
+        for (t in Tool.values()) {
+            val b = Ui.button(this, "${t.emoji}\n${t.label}", Ui.Style.TOOL) { state.setTool(t) }
+            b.textSize = 13f
+            b.gravity = Gravity.CENTER
+            b.setLineSpacing(0f, 1.1f)
+            toolButtons[t] = b
+            col.addView(b, Ui.lp(-1, dp(68)).apply { bottomMargin = dp(6) })
+        }
+        scroll.addView(col)
+        return scroll
+    }
+
+    private fun buildSceneBox(): FrameLayout {
+        val box = FrameLayout(this)
+        scene = Scene3DView(this, state)
+        box.addView(scene, FrameLayout.LayoutParams(-1, -1))
+
+        val ctrl = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = Ui.rounded(Color.argb(215, 255, 255, 255), dp(14).toFloat())
+        }
+        val modes = listOf(Camera3D.Mode.ORBIT to "🔄  Orbite", Camera3D.Mode.TOP to "⬇  Dessus", Camera3D.Mode.WALK to "🚶  Visite")
+        for ((m, label) in modes) {
+            val b = Ui.button(this, label, Ui.Style.CHIP) {
+                scene.setMode(m)
+                refreshCamButtons()
+            }
+            b.textSize = 13.5f
+            camButtons.add(m to b)
+            ctrl.addView(b, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
+        }
+        cutBtn = Ui.button(this, "✂  Murs coupés", Ui.Style.CHIP) {
+            scene.wallsCut = !scene.wallsCut
+            refreshCamButtons()
+        }
+        cutBtn.textSize = 13.5f
+        ctrl.addView(cutBtn, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
+        val fit = Ui.button(this, "⤢  Recentrer", Ui.Style.CHIP) { scene.fitCamera() }
+        fit.textSize = 13.5f
+        ctrl.addView(fit, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
+        val shot = Ui.button(this, "📸  Capture", Ui.Style.CHIP) { capture3D() }
+        shot.textSize = 13.5f
+        ctrl.addView(shot, Ui.lp(-1, dp(40)))
+        box.addView(ctrl, FrameLayout.LayoutParams(dp(168), -2, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(10), dp(10), 0) })
+
+        val hint = Ui.text(this, "1 doigt : tourner · 2 doigts : zoom et déplacement · glisse un meuble pour le bouger", 12.5f, Color.WHITE).apply {
+            background = Ui.rounded(Color.argb(150, 20, 28, 30), dp(10).toFloat())
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        box.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(12) })
+        refreshCamButtons()
+        return box
+    }
+
+    // ================================================================== état de l'interface
+
+    private fun refreshTools() {
+        for ((t, b) in toolButtons) Ui.styleButton(b, if (t == state.tool) Ui.Style.TOOL_ON else Ui.Style.TOOL)
+    }
+
+    private fun refreshUndo() {
+        undoBtn.alpha = if (state.canUndo()) 1f else 0.35f
+        redoBtn.alpha = if (state.canRedo()) 1f else 0.35f
+    }
+
+    private fun refreshCamButtons() {
+        for ((m, b) in camButtons) Ui.styleButton(b, if (scene.cam.mode == m) Ui.Style.CHIP_ON else Ui.Style.CHIP)
+        Ui.styleButton(cutBtn, if (scene.wallsCut) Ui.Style.CHIP_ON else Ui.Style.CHIP)
+    }
+
+    private fun applyViewMode() {
+        planBox.visibility = if (viewMode == 1) View.GONE else View.VISIBLE
+        sceneBox.visibility = if (viewMode == 0) View.GONE else View.VISIBLE
+        divider.visibility = if (viewMode == 2) View.VISIBLE else View.GONE
+        viewButtons.forEachIndexed { i, b -> Ui.styleButton(b, if (i == viewMode) Ui.Style.TOOL_ON else Ui.Style.TOOL) }
+        if (viewMode != 0) scene.rebuild()
+    }
+
+    private fun scheduleSave() {
+        handler.removeCallbacks(saveTask)
+        handler.postDelayed(saveTask, 800)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        scene.onResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        scene.onPause()
+        handler.removeCallbacks(saveTask)
+        store.save(state.project)
+    }
+
+    // ================================================================== panneau de droite
+
+    private fun add(v: View, topMargin: Int = 8) {
+        panel.addView(v, Ui.lp(-1, -2).apply { this.topMargin = dp(topMargin) })
+    }
+
+    private fun addButtons(vararg b: Button) {
+        panel.addView(Ui.buttonRow(this, *b), Ui.lp(-1, -2).apply { topMargin = dp(8) })
+    }
+
+    private fun edit(block: () -> Unit) {
+        state.checkpoint()
+        block()
+        state.changed()
+    }
+
+    private fun rebuildPanel() {
+        panel.removeAllViews()
+        when (val s = state.selection) {
+            is Selection.Furn -> {
+                val f = state.project.furn(s.id)
+                if (f != null) furniturePanel(f) else projectPanel()
+            }
+            is Selection.WallSel -> {
+                val w = state.project.wall(s.id)
+                if (w != null) wallPanel(w) else projectPanel()
+            }
+            is Selection.OpeningSel -> {
+                val o = state.project.opening(s.id)
+                if (o != null) openingPanel(o) else projectPanel()
+            }
+            is Selection.Room -> {
+                val r = state.selectedRoom()
+                if (r != null) roomPanel(r) else projectPanel()
+            }
+            Selection.None -> if (state.tool == Tool.FURNITURE) catalogPanel() else projectPanel()
+        }
+    }
+
+    private fun toolTip(): String = when (state.tool) {
+        Tool.SELECT -> "Touche un élément pour le modifier. Glisse un meuble pour le déplacer, la pastille ronde pour le tourner, les extrémités d'un mur pour le déformer."
+        Tool.WALL -> "Trace chaque mur au S Pen. Les extrémités s'aimantent aux autres murs et aux angles de 45°. Une pièce fermée est détectée toute seule."
+        Tool.ROOM -> "Fais glisser le S Pen en diagonale pour créer une pièce rectangulaire."
+        Tool.DOOR -> "Touche un mur pour y poser une porte, puis ajuste sa largeur à droite."
+        Tool.WINDOW -> "Touche un mur pour y poser une fenêtre, puis ajuste ses dimensions à droite."
+        Tool.FURNITURE -> "Choisis un meuble, puis touche le plan à l'endroit voulu."
+        Tool.ERASER -> "Passe le S Pen sur un meuble, une ouverture ou un mur pour l'effacer. Astuce : le bouton du S Pen maintenu sert aussi de gomme."
+        Tool.MEASURE -> "Trace un trait pour mesurer une distance sur le plan."
+    }
+
+    private fun projectPanel() {
+        add(Ui.section(this, "${state.tool.emoji}  ${state.tool.label}"), 0)
+        add(Ui.tip(this, toolTip()), 0)
+
+        add(Ui.section(this, "Créer une pièce"))
+        addButtons(
+            Ui.button(this, "📐  Aux dimensions…") { manualRoomDialog() },
+            Ui.button(this, "📷  Scanner", Ui.Style.PRIMARY) { startScan(ScanActivity.MODE_ROOM) }
+        )
+
+        add(Ui.section(this, "Réglages"))
+        add(Ui.numberField(this, "Hauteur sous plafond", state.project.wallHeight * 100f, "cm") { v ->
+            edit { state.project.wallHeight = (v / 100f).coerceIn(1.8f, 6f) }
+        }, 0)
+        addButtons(
+            Ui.button(this, if (state.snapping) "🧲  Aimantation : oui" else "🧲  Aimantation : non", if (state.snapping) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                state.snapping = !state.snapping
+                rebuildPanel()
+            }
+        )
+        addButtons(
+            Ui.button(this, if (state.fingerDraw) "✍️  Dessin au doigt : oui" else "✍️  Dessin au doigt : non", if (state.fingerDraw) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                state.fingerDraw = !state.fingerDraw
+                rebuildPanel()
+            }
+        )
+
+        add(Ui.section(this, "Couleur des murs"))
+        add(Ui.swatches(this, FurnitureCatalog.wallColors, state.project.wallColor) { c ->
+            edit { state.project.wallColor = c }
+            rebuildPanel()
+        }, 0)
+        add(Ui.section(this, "Sol"))
+        add(Ui.swatches(this, FurnitureCatalog.floorColors, state.project.floorColor) { c ->
+            edit { state.project.floorColor = c }
+            rebuildPanel()
+        }, 0)
+
+        val p = state.project
+        add(Ui.section(this, "Résumé"))
+        val rooms = p.rooms()
+        add(Ui.text(this, "${rooms.size} pièce(s) · ${Geo.area(p.totalArea())}\n${p.walls.size} mur(s) · ${p.openings.size} ouverture(s) · ${p.furniture.size} meuble(s)", 14f, Palette.TEXT_SOFT), 0)
+    }
+
+    private fun catalogPanel() {
+        add(Ui.section(this, "🛋️  Catalogue"), 0)
+        add(Ui.tip(this, toolTip()), 0)
+        for (cat in FurnitureCatalog.categories) {
+            add(Ui.section(this, cat))
+            val types = FurnitureCatalog.types.filter { it.category == cat }
+            var i = 0
+            while (i < types.size) {
+                val row = ArrayList<Button>()
+                for (t in types.subList(i, minOf(i + 2, types.size))) {
+                    val b = Ui.button(this, "${t.emoji}  ${t.label}", if (state.pendingType == t.id) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                        state.pendingType = t.id
+                        rebuildPanel()
+                    }
+                    b.textSize = 13.5f
+                    b.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    row.add(b)
+                }
+                if (row.size == 1) row.add(Ui.button(this, "", Ui.Style.CHIP) {}.apply { visibility = View.INVISIBLE })
+                addButtons(*row.toTypedArray())
+                i += 2
+            }
+        }
+        add(Ui.section(this, "Ou"))
+        addButtons(Ui.button(this, "➕  Ajouter au centre de la vue", Ui.Style.PRIMARY) {
+            state.checkpoint()
+            val f = state.addFurniture(state.pendingType, plan.centerPoint())
+            state.changed()
+            state.select(Selection.Furn(f.id))
+            state.setTool(Tool.SELECT)
+        })
+    }
+
+    private fun furniturePanel(f: Furniture) {
+        val t = FurnitureCatalog.byId(f.type)
+        add(Ui.section(this, "${t.emoji}  ${t.label}"), 0)
+        add(Ui.numberField(this, "Largeur", f.w * 100f, "cm") { v -> edit { f.w = (v / 100f).coerceIn(0.05f, 8f) } }, 0)
+        add(Ui.numberField(this, "Profondeur", f.d * 100f, "cm") { v -> edit { f.d = (v / 100f).coerceIn(0.02f, 8f) } }, 0)
+        add(Ui.numberField(this, "Hauteur", f.h * 100f, "cm") { v -> edit { f.h = (v / 100f).coerceIn(0.005f, 4f) } }, 0)
+        add(Ui.numberField(this, "Hauteur au sol", f.elevation * 100f, "cm") { v -> edit { f.elevation = (v / 100f).coerceIn(0f, 4f) } }, 0)
+
+        add(Ui.section(this, "Orientation  ·  ${Ui.fmt(((f.rotation % 360f) + 360f) % 360f)}°"))
+        addButtons(
+            Ui.button(this, "⟲ 15°") { edit { f.rotation -= 15f }; rebuildPanel() },
+            Ui.button(this, "⟳ 15°") { edit { f.rotation += 15f }; rebuildPanel() },
+            Ui.button(this, "↻ 90°") { edit { f.rotation += 90f }; rebuildPanel() }
+        )
+        addButtons(Ui.button(this, "🧲  Coller au mur le plus proche") {
+            state.checkpoint()
+            if (state.snapFurnitureToWall(f, 3f)) {
+                state.changed()
+                rebuildPanel()
+            } else Ui.toast(this, "Aucun mur à proximité")
+        })
+
+        add(Ui.section(this, "Couleur principale"))
+        add(Ui.swatches(this, FurnitureCatalog.furnitureColors, f.color) { c -> edit { f.color = c }; rebuildPanel() }, 0)
+        add(Ui.section(this, "Couleur secondaire"))
+        add(Ui.swatches(this, FurnitureCatalog.furnitureColors, f.color2) { c -> edit { f.color2 = c }; rebuildPanel() }, 0)
+
+        add(Ui.section(this, "Actions"))
+        addButtons(
+            Ui.button(this, if (f.locked) "🔓  Déverrouiller" else "🔒  Verrouiller") { edit { f.locked = !f.locked }; rebuildPanel() },
+            Ui.button(this, "⧉  Dupliquer") {
+                state.checkpoint()
+                val c = state.duplicateFurniture(f)
+                state.changed()
+                state.select(Selection.Furn(c.id))
+            }
+        )
+        addButtons(Ui.button(this, "🗑  Supprimer", Ui.Style.DANGER) {
+            edit { state.project.furniture.remove(f) }
+            state.select(Selection.None)
+        })
+        add(Ui.text(this, "Ce meuble est composé de ${FurnitureCatalog.parts(f).size} pièces 3D, recalculées à chaque changement de dimensions.", 12.5f, Palette.TEXT_SOFT), 14)
+    }
+
+    private fun wallPanel(w: Wall) {
+        add(Ui.section(this, "🧱  Mur"), 0)
+        add(Ui.numberField(this, "Longueur", w.length * 100f, "cm") { v ->
+            edit { state.setWallLength(w, v / 100f) }
+            state.validateSelection()
+        }, 0)
+        add(Ui.numberField(this, "Épaisseur", w.thickness * 100f, "cm") { v -> edit { w.thickness = (v / 100f).coerceIn(0.03f, 0.6f) } }, 0)
+        add(Ui.tip(this, "Glisse les pastilles blanches aux extrémités pour déplacer les angles."), 10)
+        add(Ui.section(this, "Ajouter au milieu du mur"))
+        addButtons(
+            Ui.button(this, "🚪  Porte") { addOpeningMid(w, OpeningType.DOOR) },
+            Ui.button(this, "🪟  Fenêtre") { addOpeningMid(w, OpeningType.WINDOW) }
+        )
+        add(Ui.section(this, "Actions"))
+        addButtons(Ui.button(this, "🗑  Supprimer le mur", Ui.Style.DANGER) {
+            edit { state.deleteWall(w.id) }
+            state.select(Selection.None)
+        })
+    }
+
+    private fun addOpeningMid(w: Wall, type: OpeningType) {
+        state.checkpoint()
+        val o = state.addOpening(type, (w.a + w.b) * 0.5f, 0.5f)
+        if (o != null) {
+            state.changed()
+            state.select(Selection.OpeningSel(o.id))
+        } else Ui.toast(this, "Ce mur est trop court")
+    }
+
+    private fun openingPanel(o: Opening) {
+        val isDoor = o.type == OpeningType.DOOR
+        add(Ui.section(this, if (isDoor) "🚪  Porte" else "🪟  Fenêtre"), 0)
+        add(Ui.numberField(this, "Largeur", o.width * 100f, "cm") { v -> edit { o.width = v / 100f; state.clampOpening(o) } }, 0)
+        add(Ui.numberField(this, "Hauteur", o.height * 100f, "cm") { v -> edit { o.height = v / 100f; state.clampOpening(o) } }, 0)
+        if (!isDoor) add(Ui.numberField(this, "Allège (hauteur du bas)", o.sill * 100f, "cm") { v -> edit { o.sill = v / 100f; state.clampOpening(o) } }, 0)
+        add(Ui.tip(this, "Glisse l'ouverture le long du mur avec l'outil Sélection."), 10)
+        add(Ui.section(this, "Actions"))
+        addButtons(Ui.button(this, if (isDoor) "Transformer en fenêtre" else "Transformer en porte") {
+            edit {
+                if (isDoor) {
+                    o.type = OpeningType.WINDOW; o.sill = 0.9f; o.height = 1.25f
+                } else {
+                    o.type = OpeningType.DOOR; o.sill = 0f; o.height = 2.04f
+                }
+                state.clampOpening(o)
+            }
+            rebuildPanel()
+        })
+        addButtons(Ui.button(this, "🗑  Supprimer", Ui.Style.DANGER) {
+            edit { state.project.openings.remove(o) }
+            state.select(Selection.None)
+        })
+    }
+
+    private fun roomPanel(r: RoomDetector.Face) {
+        add(Ui.section(this, "⬛  Pièce"), 0)
+        val name = EditText(this).apply {
+            setText(state.project.roomName(r))
+            setSingleLine(true)
+            textSize = 16f
+            background = Ui.rounded(Palette.BG, dp(8).toFloat(), Palette.LINE, dp(1))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            setOnEditorActionListener { v, _, _ ->
+                renameRoom(r, text.toString())
+                Ui.hideKeyboard(v)
+                clearFocus()
+                true
+            }
+            setOnFocusChangeListener { _, has -> if (!has) renameRoom(r, text.toString()) }
+        }
+        add(name, 0)
+        val chips = listOf("Salon", "Cuisine", "Chambre", "Salle de bain", "Bureau", "Entrée", "WC", "Couloir", "Salle à manger")
+        var i = 0
+        while (i < chips.size) {
+            val row = chips.subList(i, minOf(i + 3, chips.size)).map { c ->
+                Ui.button(this, c, Ui.Style.CHIP) { renameRoom(r, c); rebuildPanel() }.apply { textSize = 13f }
+            }.toMutableList()
+            while (row.size < 3) row.add(Ui.button(this, "", Ui.Style.CHIP) {}.apply { visibility = View.INVISIBLE })
+            addButtons(*row.toTypedArray())
+            i += 3
+        }
+        add(Ui.section(this, "Mesures"))
+        add(Ui.text(this, "Surface : ${Geo.area(r.area)}\nPérimètre : ${Geo.meters(r.perimeter)}\nVolume : ${String.format(Locale.FRANCE, "%.1f m³", r.area * state.project.wallHeight)}", 15f), 0)
+    }
+
+    private fun renameRoom(r: RoomDetector.Face, n: String) {
+        val clean = n.trim()
+        if (clean.isEmpty() || clean == state.project.roomName(r)) return
+        edit { state.project.roomNames[r.key] = clean }
+    }
+
+    // ================================================================== dialogues & actions
+
+    private fun renameProject() {
+        val input = EditText(this).apply {
+            setText(state.project.name)
+            setSingleLine(true)
+            setSelectAllOnFocus(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Nom du projet")
+            .setView(framed(input))
+            .setPositiveButton("OK") { _, _ ->
+                val n = input.text.toString().trim()
+                if (n.isNotEmpty()) {
+                    state.project.name = n
+                    titleView.text = n
+                    scheduleSave()
+                }
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun framed(v: View): View = FrameLayout(this).apply {
+        setPadding(dp(22), dp(8), dp(22), 0)
+        addView(v)
+    }
+
+    private fun manualRoomDialog() {
+        fun field(hint: String, value: String) = EditText(this).apply {
+            this.hint = hint
+            setText(value)
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSelectAllOnFocus(true)
+        }
+        val wIn = field("Largeur (m)", "4")
+        val lIn = field("Longueur (m)", "3.5")
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), 0)
+            addView(Ui.text(this@EditorActivity, "Largeur (m)", 13f, Palette.TEXT_SOFT))
+            addView(wIn)
+            addView(Ui.text(this@EditorActivity, "Longueur (m)", 13f, Palette.TEXT_SOFT))
+            addView(lIn)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Pièce rectangulaire")
+            .setView(box)
+            .setPositiveButton("Créer") { _, _ ->
+                val w = wIn.text.toString().replace(',', '.').toFloatOrNull()
+                val l = lIn.text.toString().replace(',', '.').toFloatOrNull()
+                if (w == null || l == null || w < 0.3f || l < 0.3f) {
+                    Ui.toast(this, "Dimensions invalides")
+                } else {
+                    val o = state.freeOrigin()
+                    edit { state.addRect(o, Vec2(o.x + w, o.y + l)) }
+                    plan.fitToProject()
+                    scene.fitCamera()
+                    state.setTool(Tool.SELECT)
+                }
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun startScan(mode: Int) {
+        val i = Intent(this, ScanActivity::class.java).putExtra(ScanActivity.EXTRA_MODE, mode)
+        if (mode == ScanActivity.MODE_ROOM) {
+            @Suppress("DEPRECATION")
+            startActivityForResult(i, REQ_SCAN)
+        } else {
+            startActivity(i)
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_SCAN || resultCode != RESULT_OK || data == null) return
+        val arr = data.getFloatArrayExtra(ScanActivity.RES_CORNERS) ?: return
+        val h = data.getFloatExtra(ScanActivity.RES_HEIGHT, 2.5f)
+        val pts = ArrayList<Vec2>()
+        var i = 0
+        while (i + 1 < arr.size) {
+            pts.add(Vec2(arr[i], arr[i + 1]))
+            i += 2
+        }
+        if (pts.size < 3) return
+        val minX = pts.minOf { it.x }
+        val minY = pts.minOf { it.y }
+        val origin = state.freeOrigin()
+        val placed = pts.map { Vec2(it.x - minX + origin.x, it.y - minY + origin.y) }
+        edit {
+            state.project.wallHeight = h
+            state.addPolygon(placed)
+        }
+        state.setTool(Tool.SELECT)
+        plan.fitToProject()
+        scene.fitCamera()
+        Ui.toast(this, "Pièce ajoutée : ${Geo.area(kotlin.math.abs(Geo.polygonArea(placed)))}")
+    }
+
+    private fun showExportMenu(anchor: View) {
+        val m = PopupMenu(this, anchor)
+        m.menu.add(0, 1, 0, "Plan en PDF")
+        m.menu.add(0, 2, 1, "Plan en image (PNG)")
+        m.menu.add(0, 3, 2, "Capture de la vue 3D")
+        m.menu.add(0, 4, 3, "Fichier projet (.json)")
+        m.setOnMenuItemClickListener { item ->
+            store.save(state.project)
+            when (item.itemId) {
+                1 -> done(Exporter.exportPdf(this, state.project))
+                2 -> done(Exporter.exportPng(this, state.project))
+                3 -> capture3D()
+                4 -> done(Exporter.exportProject(this, state.project))
+            }
+            true
+        }
+        m.show()
+    }
+
+    private fun done(ok: Boolean) {
+        Ui.toast(this, if (ok) "Enregistré dans Téléchargements › Plan3D" else "L'export a échoué")
+    }
+
+    private fun capture3D() {
+        if (viewMode == 0) {
+            Ui.toast(this, "Affiche la vue 3D pour faire une capture")
+            return
+        }
+        scene.capture { bmp ->
+            done(Exporter.saveBitmap(this, bmp, state.project.name))
+            bmp.recycle()
+        }
+    }
+}

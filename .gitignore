@@ -1,0 +1,13 @@
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Clé de signature (fournie par le secret KEYSTORE_B64 sur GitHub)
+app/*.jks

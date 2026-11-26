@@ -1,0 +1,204 @@
+package com.ambroise.plan3d.model
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+object ProjectJson {
+    fun toJson(p: Project): JSONObject {
+        val o = JSONObject()
+        o.put("format", 1)
+        o.put("id", p.id)
+        o.put("name", p.name)
+        o.put("wallHeight", p.wallHeight.toDouble())
+        o.put("wallColor", p.wallColor)
+        o.put("floorColor", p.floorColor)
+        o.put("created", p.created)
+        o.put("modified", p.modified)
+        o.put("nextId", p.nextId)
+        val walls = JSONArray()
+        for (w in p.walls) {
+            walls.put(JSONObject().apply {
+                put("id", w.id)
+                put("ax", w.a.x.toDouble()); put("ay", w.a.y.toDouble())
+                put("bx", w.b.x.toDouble()); put("by", w.b.y.toDouble())
+                put("t", w.thickness.toDouble())
+            })
+        }
+        o.put("walls", walls)
+        val ops = JSONArray()
+        for (op in p.openings) {
+            ops.put(JSONObject().apply {
+                put("id", op.id)
+                put("wall", op.wallId)
+                put("t", op.t.toDouble())
+                put("w", op.width.toDouble())
+                put("h", op.height.toDouble())
+                put("sill", op.sill.toDouble())
+                put("type", op.type.name)
+            })
+        }
+        o.put("openings", ops)
+        val fs = JSONArray()
+        for (f in p.furniture) {
+            fs.put(JSONObject().apply {
+                put("id", f.id)
+                put("type", f.type)
+                put("x", f.x.toDouble()); put("y", f.y.toDouble())
+                put("rot", f.rotation.toDouble())
+                put("w", f.w.toDouble()); put("d", f.d.toDouble()); put("h", f.h.toDouble())
+                put("c1", f.color); put("c2", f.color2)
+                put("locked", f.locked)
+                put("elev", f.elevation.toDouble())
+            })
+        }
+        o.put("furniture", fs)
+        val names = JSONObject()
+        for ((k, v) in p.roomNames) names.put(k, v)
+        o.put("roomNames", names)
+        return o
+    }
+
+    fun fromJson(o: JSONObject): Project {
+        val p = Project(o.optString("id", UUID.randomUUID().toString()), o.optString("name", "Projet"))
+        p.wallHeight = o.optDouble("wallHeight", 2.5).toFloat()
+        p.wallColor = o.optInt("wallColor", p.wallColor)
+        p.floorColor = o.optInt("floorColor", p.floorColor)
+        p.created = o.optLong("created", System.currentTimeMillis())
+        p.modified = o.optLong("modified", p.created)
+        var maxId = 0L
+        val walls = o.optJSONArray("walls") ?: JSONArray()
+        for (i in 0 until walls.length()) {
+            val w = walls.getJSONObject(i)
+            val id = w.getLong("id")
+            maxId = maxOf(maxId, id)
+            p.walls.add(
+                Wall(
+                    id,
+                    Vec2(w.getDouble("ax").toFloat(), w.getDouble("ay").toFloat()),
+                    Vec2(w.getDouble("bx").toFloat(), w.getDouble("by").toFloat()),
+                    w.optDouble("t", 0.12).toFloat()
+                )
+            )
+        }
+        val ops = o.optJSONArray("openings") ?: JSONArray()
+        for (i in 0 until ops.length()) {
+            val op = ops.getJSONObject(i)
+            val id = op.getLong("id")
+            maxId = maxOf(maxId, id)
+            val type = runCatching { OpeningType.valueOf(op.optString("type", "DOOR")) }.getOrDefault(OpeningType.DOOR)
+            p.openings.add(
+                Opening(
+                    id, op.getLong("wall"), op.getDouble("t").toFloat(),
+                    op.optDouble("w", 0.83).toFloat(), op.optDouble("h", 2.04).toFloat(),
+                    op.optDouble("sill", 0.0).toFloat(), type
+                )
+            )
+        }
+        val fs = o.optJSONArray("furniture") ?: JSONArray()
+        for (i in 0 until fs.length()) {
+            val f = fs.getJSONObject(i)
+            val id = f.getLong("id")
+            maxId = maxOf(maxId, id)
+            val t = FurnitureCatalog.byId(f.optString("type", "canape"))
+            p.furniture.add(
+                Furniture(
+                    id, f.optString("type", t.id),
+                    f.getDouble("x").toFloat(), f.getDouble("y").toFloat(),
+                    f.optDouble("rot", 0.0).toFloat(),
+                    f.optDouble("w", t.w.toDouble()).toFloat(),
+                    f.optDouble("d", t.d.toDouble()).toFloat(),
+                    f.optDouble("h", t.h.toDouble()).toFloat(),
+                    f.optInt("c1", t.color), f.optInt("c2", t.color2),
+                    f.optBoolean("locked", false),
+                    f.optDouble("elev", 0.0).toFloat()
+                )
+            )
+        }
+        val names = o.optJSONObject("roomNames")
+        if (names != null) {
+            val it = names.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                p.roomNames[k] = names.optString(k)
+            }
+        }
+        p.nextId = maxOf(o.optLong("nextId", 1L), maxId + 1)
+        return p
+    }
+}
+
+class ProjectStore(context: Context) {
+    private val dir = File(context.filesDir, "projects").apply { mkdirs() }
+
+    fun list(): List<Project> {
+        val files = dir.listFiles { f -> f.name.endsWith(".json") } ?: return emptyList()
+        return files.mapNotNull { f ->
+            runCatching { ProjectJson.fromJson(JSONObject(f.readText())) }.getOrNull()
+        }.sortedByDescending { it.modified }
+    }
+
+    fun load(id: String): Project? {
+        val f = File(dir, "$id.json")
+        if (!f.exists()) return null
+        return runCatching { ProjectJson.fromJson(JSONObject(f.readText())) }.getOrNull()
+    }
+
+    fun save(p: Project) {
+        p.modified = System.currentTimeMillis()
+        val tmp = File(dir, "${p.id}.json.tmp")
+        tmp.writeText(ProjectJson.toJson(p).toString())
+        val dst = File(dir, "${p.id}.json")
+        if (!tmp.renameTo(dst)) {
+            dst.writeText(tmp.readText())
+            tmp.delete()
+        }
+    }
+
+    fun delete(id: String) {
+        File(dir, "$id.json").delete()
+    }
+
+    fun create(name: String): Project {
+        val p = Project(UUID.randomUUID().toString(), name)
+        save(p)
+        return p
+    }
+
+    /** Importe un projet (nouvel identifiant pour ne rien écraser). */
+    fun importJson(text: String): Project {
+        val p = ProjectJson.fromJson(JSONObject(text))
+        p.id = UUID.randomUUID().toString()
+        save(p)
+        return p
+    }
+}
+
+class History(private val limit: Int = 80) {
+    private val undoStack = ArrayDeque<String>()
+    private val redoStack = ArrayDeque<String>()
+
+    fun push(state: String) {
+        if (undoStack.isNotEmpty() && undoStack.last() == state) return
+        undoStack.addLast(state)
+        while (undoStack.size > limit) undoStack.removeFirst()
+        redoStack.clear()
+    }
+
+    fun canUndo() = undoStack.isNotEmpty()
+    fun canRedo() = redoStack.isNotEmpty()
+
+    fun undo(current: String): String? {
+        if (undoStack.isEmpty()) return null
+        redoStack.addLast(current)
+        return undoStack.removeLast()
+    }
+
+    fun redo(current: String): String? {
+        if (redoStack.isEmpty()) return null
+        undoStack.addLast(current)
+        return redoStack.removeLast()
+    }
+}

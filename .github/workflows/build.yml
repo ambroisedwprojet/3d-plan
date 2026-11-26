@@ -1,0 +1,56 @@
+name: Compiler l'APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Clé de signature
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > app/plan3d.jks
+          else
+            echo "Secret KEYSTORE_B64 absent : clé temporaire"
+            keytool -genkeypair -keystore app/plan3d.jks -alias plan3d -keyalg RSA -keysize 2048 -validity 10000 -storepass plan3dpass -keypass plan3dpass -dname "CN=Plan3D"
+          fi
+
+      - name: Compiler
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleRelease
+
+      - name: Renommer l'APK
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk "out/Plan3D-${{ github.run_number }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Plan3D-apk
+          path: out/*.apk
+
+      - name: Publier la version
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Plan 3D — build ${{ github.run_number }}
+          body: APK à installer sur la Galaxy Tab S10+.
+          files: out/*.apk

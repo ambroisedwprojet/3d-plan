@@ -1,0 +1,37 @@
+# Plan 3D — v0.1 (version 1)
+
+Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augmentée, dessiner son plan au S Pen, le voir en 3D en temps réel et réagencer les meubles.
+
+## Ce que contient la v1
+
+- **Scan AR de la pièce** (ARCore) : la tablette détecte le sol, tu vises chaque coin au ras du sol, les murs apparaissent en aperçu. Option « angles droits », puis hauteur sous plafond → la pièce est ajoutée au plan.
+- **Mètre AR** : mesure de distances entre des points visés (sol, murs, meubles).
+- **Plan 2D au S Pen** : murs, pièces rectangulaires, portes, fenêtres, gomme, mesure. Aimantation aux angles, aux murs et à 45°. Cotes automatiques, détection des pièces fermées et surface en m². Saisie des dimensions à la main.
+- **S Pen** : le stylet dessine, les doigts déplacent et zooment, la paume est ignorée. Bouton du S Pen maintenu = gomme. Option « dessin au doigt ».
+- **3D en temps réel** : murs découpés autour des portes et fenêtres, sols, vues orbite / dessus / visite à hauteur d'yeux, murs coupés.
+- **Meubles en pièces 3D** : 19 meubles paramétriques (canapé, lit, armoire, bibliothèque, cuisine…), chacun découpé en pièces 3D recalculées selon ses dimensions. Déplacement au doigt en 2D comme en 3D, rotation, dos collé au mur automatiquement, couleurs, verrouillage, duplication.
+- **Écran partagé** 2D + 3D, annuler / rétablir, sauvegarde automatique hors ligne.
+- **Exports** dans Téléchargements › Plan3D : plan coté en PDF, image PNG, capture 3D, fichier projet (.json) ; import de projet.
+
+## Installer l'APK
+
+1. Télécharge `Plan3D-xx.apk` depuis l'onglet **Releases** du dépôt (ou l'onglet **Actions** → dernier build → *Artifacts*).
+2. Ouvre-le sur la tablette et autorise « Installer des applis inconnues » pour ton navigateur ou Mes fichiers.
+3. Au premier scan, l'appli peut te demander d'installer/mettre à jour « Services Google Play pour la RA ».
+
+## Compiler
+
+- **Automatique** : chaque `push` sur `main` lance `.github/workflows/build.yml`, qui compile l'APK signé et le publie dans *Releases*.
+- **Android Studio** : ouvre le dossier, attends la synchro Gradle, puis *Build › Build APK(s)*.
+
+La clé de signature n'est pas dans le dépôt : GitHub la lit dans le secret `KEYSTORE_B64`, pour que chaque nouvelle version s'installe par-dessus l'ancienne.
+
+## Feuille de route
+
+| Version | Contenu |
+|---|---|
+| v1 (celle-ci) | Scan AR, mètre AR, plan 2D au S Pen, 3D temps réel, meubles en pièces 3D, couleurs, exports |
+| v2 — Meubles & AR | Meubles scannés séparés en objets 3D (31), portes/fenêtres pendant le scan, photos sur les murs, maillage 3D brut, reconnaissance des meubles, placement AR dans la vraie pièce, import .glb/.obj, ombres réalistes, bibliothèque de meubles scannés, « est-ce que ça rentre ? », alertes de passage, objets muraux et empilés, groupes |
+| v3 — Plans avancés | Étages, annotations, variantes A/B, prises et radiateurs, calques, quantités (peinture, parquet), budget, avant/après, ensoleillement, fusion de scans, vidéo de visite |
+| v4 — Déco & inspiration (IA hors ligne) | Import Pinterest, analyse d'ambiance, liste de meubles et de peintures, « appliquer le style », planche d'ambiance, styles prêts à l'emploi, pipette couleur |
+| v5 — Architecture d'intérieur | Règles de déco, plan d'éclairage, matériaux réalistes, travaux virtuels, meubles sur mesure avec liste de découpe, cuisine/salle de bain, textiles, plantes, liste de courses, agencements proposés automatiquement |

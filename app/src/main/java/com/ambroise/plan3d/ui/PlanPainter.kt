@@ -1,0 +1,281 @@
+package com.ambroise.plan3d.ui
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import com.ambroise.plan3d.editor.Selection
+import com.ambroise.plan3d.model.FurnitureCatalog
+import com.ambroise.plan3d.model.Geo
+import com.ambroise.plan3d.model.OpeningType
+import com.ambroise.plan3d.model.Project
+import com.ambroise.plan3d.model.Vec2
+import kotlin.math.atan2
+import kotlin.math.floor
+import kotlin.math.hypot
+
+class PlanTransform(var scale: Float, var offX: Float, var offY: Float) {
+    fun sx(x: Float) = offX + x * scale
+    fun sy(y: Float) = offY + y * scale
+    fun toPlan(px: Float, py: Float) = Vec2((px - offX) / scale, (py - offY) / scale)
+}
+
+/** Dessine un plan (écran, image PNG ou PDF). [dp] = taille d'un dp en pixels de sortie. */
+class PlanPainter(private val dp: Float) {
+
+    class Opts {
+        var grid = true
+        var dimensions = true
+        var selection: Selection = Selection.None
+        var background = Palette.PLAN_BG
+        var viewW = 0
+        var viewH = 0
+    }
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val path = Path()
+    private val rect = RectF()
+
+    fun draw(c: Canvas, p: Project, t: PlanTransform, o: Opts) {
+        c.drawColor(o.background)
+        if (o.grid) drawGrid(c, t, o)
+        drawRooms(c, p, t, o)
+        drawFurniture(c, p, t, o)
+        drawWalls(c, p, t, o)
+        drawOpenings(c, p, t, o)
+        if (o.dimensions) drawDimensions(c, p, t)
+    }
+
+    private fun drawGrid(c: Canvas, t: PlanTransform, o: Opts) {
+        val tl = t.toPlan(0f, 0f)
+        val br = t.toPlan(o.viewW.toFloat(), o.viewH.toFloat())
+        val minor = when {
+            t.scale > 140f * dp -> 0.1f
+            t.scale > 35f * dp -> 0.5f
+            else -> 1f
+        }
+        val major = if (t.scale < 12f * dp) 5f else 1f
+        stroke.strokeWidth = 1f
+        stroke.pathEffect = null
+        val count = ((br.x - tl.x) / minor + (br.y - tl.y) / minor)
+        if (count < 600f) {
+            stroke.color = Palette.GRID_MINOR
+            var x = floor(tl.x / minor) * minor
+            while (x <= br.x) { c.drawLine(t.sx(x), 0f, t.sx(x), o.viewH.toFloat(), stroke); x += minor }
+            var y = floor(tl.y / minor) * minor
+            while (y <= br.y) { c.drawLine(0f, t.sy(y), o.viewW.toFloat(), t.sy(y), stroke); y += minor }
+        }
+        stroke.color = Palette.GRID_MAJOR
+        var x = floor(tl.x / major) * major
+        while (x <= br.x) { c.drawLine(t.sx(x), 0f, t.sx(x), o.viewH.toFloat(), stroke); x += major }
+        var y = floor(tl.y / major) * major
+        while (y <= br.y) { c.drawLine(0f, t.sy(y), o.viewW.toFloat(), t.sy(y), stroke); y += major }
+    }
+
+    private fun drawRooms(c: Canvas, p: Project, t: PlanTransform, o: Opts) {
+        val floorTint = Palette.mix(p.floorColor, Color.WHITE, 0.62f)
+        for (face in p.rooms()) {
+            path.reset()
+            face.points.forEachIndexed { i, q ->
+                if (i == 0) path.moveTo(t.sx(q.x), t.sy(q.y)) else path.lineTo(t.sx(q.x), t.sy(q.y))
+            }
+            path.close()
+            fill.color = floorTint
+            c.drawPath(path, fill)
+            val sel = o.selection
+            if (sel is Selection.Room && sel.key == face.key) {
+                fill.color = Palette.withAlpha(Palette.ACCENT, 40)
+                c.drawPath(path, fill)
+            }
+            val cen = face.centroid
+            text.color = Palette.ROOM_TEXT
+            text.isFakeBoldText = true
+            text.textSize = 14f * dp
+            c.drawText(p.roomName(face), t.sx(cen.x), t.sy(cen.y), text)
+            text.isFakeBoldText = false
+            text.textSize = 12f * dp
+            c.drawText(Geo.area(face.area), t.sx(cen.x), t.sy(cen.y) + 16f * dp, text)
+        }
+    }
+
+    private fun drawFurniture(c: Canvas, p: Project, t: PlanTransform, o: Opts) {
+        val sel = o.selection
+        for (f in p.furniture) {
+            val parts = FurnitureCatalog.parts(f).sortedBy { it.cy + it.sy / 2f }
+            for (part in parts) {
+                val q1 = f.localToPlan(part.cx - part.sx / 2f, part.cz - part.sz / 2f)
+                val q2 = f.localToPlan(part.cx + part.sx / 2f, part.cz - part.sz / 2f)
+                val q3 = f.localToPlan(part.cx + part.sx / 2f, part.cz + part.sz / 2f)
+                val q4 = f.localToPlan(part.cx - part.sx / 2f, part.cz + part.sz / 2f)
+                path.reset()
+                path.moveTo(t.sx(q1.x), t.sy(q1.y))
+                path.lineTo(t.sx(q2.x), t.sy(q2.y))
+                path.lineTo(t.sx(q3.x), t.sy(q3.y))
+                path.lineTo(t.sx(q4.x), t.sy(q4.y))
+                path.close()
+                fill.color = Palette.mix(part.color, Color.WHITE, 0.12f)
+                c.drawPath(path, fill)
+                stroke.color = 0x33000000
+                stroke.strokeWidth = maxOf(1f, 0.6f * dp)
+                stroke.pathEffect = null
+                c.drawPath(path, stroke)
+            }
+            val selected = sel is Selection.Furn && sel.id == f.id
+            if (selected) {
+                val cs = f.corners()
+                path.reset()
+                cs.forEachIndexed { i, q -> if (i == 0) path.moveTo(t.sx(q.x), t.sy(q.y)) else path.lineTo(t.sx(q.x), t.sy(q.y)) }
+                path.close()
+                stroke.color = Palette.ACCENT
+                stroke.strokeWidth = 2.5f * dp
+                stroke.pathEffect = DashPathEffect(floatArrayOf(8f * dp, 5f * dp), 0f)
+                c.drawPath(path, stroke)
+                stroke.pathEffect = null
+                if (!f.locked) {
+                    val front = f.localToPlan(0f, f.d / 2f)
+                    val h = rotationHandle(f)
+                    stroke.strokeWidth = 1.5f * dp
+                    c.drawLine(t.sx(front.x), t.sy(front.y), t.sx(h.x), t.sy(h.y), stroke)
+                    fill.color = Palette.ACCENT
+                    c.drawCircle(t.sx(h.x), t.sy(h.y), 9f * dp, fill)
+                    fill.color = Color.WHITE
+                    c.drawCircle(t.sx(h.x), t.sy(h.y), 4f * dp, fill)
+                }
+            }
+            if (f.locked) {
+                text.textSize = 13f * dp
+                text.color = Palette.ROOM_TEXT
+                c.drawText("🔒", t.sx(f.x), t.sy(f.y) + 5f * dp, text)
+            }
+        }
+    }
+
+    private fun drawWalls(c: Canvas, p: Project, t: PlanTransform, o: Opts) {
+        val sel = o.selection
+        for (w in p.walls) {
+            val n = w.dir.perp() * (w.thickness / 2f)
+            path.reset()
+            val a1 = w.a + n
+            val a2 = w.a - n
+            val b1 = w.b + n
+            val b2 = w.b - n
+            path.moveTo(t.sx(a1.x), t.sy(a1.y))
+            path.lineTo(t.sx(b1.x), t.sy(b1.y))
+            path.lineTo(t.sx(b2.x), t.sy(b2.y))
+            path.lineTo(t.sx(a2.x), t.sy(a2.y))
+            path.close()
+            val selected = sel is Selection.WallSel && sel.id == w.id
+            fill.color = if (selected) Palette.ACCENT else Palette.WALL
+            c.drawPath(path, fill)
+            val r = w.thickness / 2f * t.scale
+            c.drawCircle(t.sx(w.a.x), t.sy(w.a.y), r, fill)
+            c.drawCircle(t.sx(w.b.x), t.sy(w.b.y), r, fill)
+            if (selected) {
+                for (q in arrayOf(w.a, w.b)) {
+                    fill.color = Color.WHITE
+                    c.drawCircle(t.sx(q.x), t.sy(q.y), 8f * dp, fill)
+                    stroke.color = Palette.ACCENT
+                    stroke.strokeWidth = 2.5f * dp
+                    c.drawCircle(t.sx(q.x), t.sy(q.y), 8f * dp, stroke)
+                }
+            }
+        }
+    }
+
+    private fun drawOpenings(c: Canvas, p: Project, t: PlanTransform, o: Opts) {
+        val sel = o.selection
+        for (op in p.openings) {
+            val w = p.wall(op.wallId) ?: continue
+            val len = w.length
+            val dir = w.dir
+            val center = op.t * len
+            val s0 = w.a + dir * (center - op.width / 2f)
+            val s1 = w.a + dir * (center + op.width / 2f)
+            val n = dir.perp() * (w.thickness / 2f + 0.01f)
+            path.reset()
+            path.moveTo(t.sx((s0 + n).x), t.sy((s0 + n).y))
+            path.lineTo(t.sx((s1 + n).x), t.sy((s1 + n).y))
+            path.lineTo(t.sx((s1 - n).x), t.sy((s1 - n).y))
+            path.lineTo(t.sx((s0 - n).x), t.sy((s0 - n).y))
+            path.close()
+            val selected = sel is Selection.OpeningSel && sel.id == op.id
+            if (op.type == OpeningType.WINDOW) {
+                fill.color = Palette.WINDOW
+                c.drawPath(path, fill)
+                stroke.color = Palette.WALL
+                stroke.strokeWidth = maxOf(1f, 1.2f * dp)
+                c.drawPath(path, stroke)
+                c.drawLine(t.sx(s0.x), t.sy(s0.y), t.sx(s1.x), t.sy(s1.y), stroke)
+            } else {
+                fill.color = Palette.PLAN_BG
+                c.drawPath(path, fill)
+                val nn = dir.perp()
+                val leafEnd = s0 + nn * op.width
+                stroke.color = Palette.DOOR
+                stroke.strokeWidth = 2f * dp
+                c.drawLine(t.sx(s0.x), t.sy(s0.y), t.sx(leafEnd.x), t.sy(leafEnd.y), stroke)
+                val rad = op.width * t.scale
+                rect.set(t.sx(s0.x) - rad, t.sy(s0.y) - rad, t.sx(s0.x) + rad, t.sy(s0.y) + rad)
+                val a1 = Geo.deg(atan2(dir.y, dir.x))
+                val a2 = Geo.deg(atan2(nn.y, nn.x))
+                val sweep = Geo.normDeg(a2 - a1)
+                stroke.strokeWidth = 1f * dp
+                stroke.pathEffect = DashPathEffect(floatArrayOf(5f * dp, 4f * dp), 0f)
+                c.drawArc(rect, a1, sweep, false, stroke)
+                stroke.pathEffect = null
+            }
+            if (selected) {
+                stroke.color = Palette.ACCENT
+                stroke.strokeWidth = 3f * dp
+                c.drawPath(path, stroke)
+            }
+        }
+    }
+
+    private fun drawDimensions(c: Canvas, p: Project, t: PlanTransform) {
+        text.textSize = 11f * dp
+        text.color = Palette.DIM_TEXT
+        text.isFakeBoldText = false
+        for (w in p.walls) {
+            val len = w.length
+            val screenLen = len * t.scale
+            if (screenLen < 55f * dp) continue
+            val mid = (w.a + w.b) * 0.5f
+            val n = w.dir.perp()
+            val off = w.thickness / 2f * t.scale + 11f * dp
+            val mx = t.sx(mid.x) + n.x * off
+            val my = t.sy(mid.y) + n.y * off
+            var ang = Geo.deg(atan2(w.dir.y, w.dir.x))
+            if (ang > 90f || ang < -90f) ang += 180f
+            c.save()
+            c.rotate(ang, mx, my)
+            c.drawText(Geo.meters(len), mx, my + 4f * dp, text)
+            c.restore()
+        }
+    }
+
+    fun rotationHandle(f: com.ambroise.plan3d.model.Furniture): Vec2 = f.localToPlan(0f, f.d / 2f + 0.35f)
+
+    /** Barre d'échelle en bas à gauche. */
+    fun drawScaleBar(c: Canvas, t: PlanTransform, x: Float, y: Float) {
+        val candidates = floatArrayOf(0.1f, 0.25f, 0.5f, 1f, 2f, 5f, 10f, 20f)
+        var meters = candidates.last()
+        for (m in candidates) if (m * t.scale >= 70f * dp) { meters = m; break }
+        val px = meters * t.scale
+        stroke.color = Palette.ROOM_TEXT
+        stroke.strokeWidth = 2f * dp
+        stroke.pathEffect = null
+        c.drawLine(x, y, x + px, y, stroke)
+        c.drawLine(x, y - 5f * dp, x, y + 5f * dp, stroke)
+        c.drawLine(x + px, y - 5f * dp, x + px, y + 5f * dp, stroke)
+        text.color = Palette.ROOM_TEXT
+        text.textSize = 11f * dp
+        c.drawText(if (meters < 1f) "${(meters * 100).toInt()} cm" else "${meters.toInt()} m", x + px / 2f, y - 8f * dp, text)
+    }
+
+    fun distancePx(a: Vec2, b: Vec2, t: PlanTransform): Float = hypot(t.sx(a.x) - t.sx(b.x), t.sy(a.y) - t.sy(b.y))
+}

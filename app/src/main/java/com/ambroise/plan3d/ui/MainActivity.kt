@@ -1,0 +1,213 @@
+package com.ambroise.plan3d.ui
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import com.ambroise.plan3d.model.Geo
+import com.ambroise.plan3d.model.Project
+import com.ambroise.plan3d.model.ProjectJson
+import com.ambroise.plan3d.model.ProjectStore
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+/** Écran d'accueil : liste des projets. */
+class MainActivity : Activity() {
+
+    companion object {
+        private const val REQ_IMPORT = 31
+    }
+
+    private lateinit var store: ProjectStore
+    private lateinit var grid: LinearLayout
+
+    private fun dp(v: Int) = Ui.dp(this, v)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        store = ProjectStore(this)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.BG)
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Palette.BAR)
+            setPadding(dp(36), dp(26), dp(36), dp(22))
+        }
+        header.addView(Ui.text(this, "Plan 3D", 30f, Color.WHITE, true))
+        header.addView(Ui.text(this, "Scanne une pièce, dessine ton plan et réagence tes meubles en 3D.", 15f, Color.argb(200, 255, 255, 255)).apply {
+            setPadding(0, dp(4), 0, dp(16))
+        })
+        val actions = Ui.row(this)
+        actions.addView(Ui.button(this, "＋  Nouveau projet", Ui.Style.PRIMARY) { newProject(false) }, Ui.lp(-2, dp(48)))
+        actions.addView(Ui.button(this, "📷  Scanner une pièce", Ui.Style.DARK) { newProject(true) }, Ui.lp(-2, dp(48)).apply { leftMargin = dp(10) })
+        actions.addView(Ui.button(this, "⤒  Importer un projet", Ui.Style.DARK) { importProject() }, Ui.lp(-2, dp(48)).apply { leftMargin = dp(10) })
+        header.addView(actions)
+        root.addView(header, Ui.lp(-1, -2))
+
+        val scroll = ScrollView(this)
+        grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(28), dp(20), dp(28), dp(28))
+        }
+        scroll.addView(grid, FrameLayout.LayoutParams(-1, -2))
+        root.addView(scroll, Ui.lp(-1, 0, 1f))
+        setContentView(root)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    private fun refresh() {
+        grid.removeAllViews()
+        val projects = store.list()
+        if (projects.isEmpty()) {
+            grid.addView(Ui.tip(this, "Aucun projet pour l'instant.\n\n• « Scanner une pièce » : vise les coins de ta pièce avec la caméra, les murs se créent tout seuls.\n• « Nouveau projet » : dessine ton plan au S Pen, il passe en 3D en temps réel.").apply {
+                textSize = 16f
+            }, Ui.lp(-1, -2))
+            return
+        }
+        grid.addView(Ui.section(this, "Mes projets"))
+        val perRow = 3
+        var row: LinearLayout? = null
+        projects.forEachIndexed { i, p ->
+            if (i % perRow == 0) {
+                val r = Ui.row(this).apply { gravity = Gravity.TOP }
+                row = r
+                grid.addView(r, Ui.lp(-1, -2).apply { bottomMargin = dp(16) })
+            }
+            row?.addView(card(p), Ui.lp(0, -2, 1f).apply { if (i % perRow != 0) leftMargin = dp(16) })
+        }
+        val rest = projects.size % perRow
+        if (rest != 0) {
+            for (k in rest until perRow) row?.addView(View(this), Ui.lp(0, 1, 1f).apply { leftMargin = dp(16) })
+        }
+    }
+
+    private fun card(p: Project): View {
+        val c = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.rounded(Color.WHITE, dp(16).toFloat(), Palette.LINE, dp(1))
+            setPadding(dp(10), dp(10), dp(10), dp(14))
+            isClickable = true
+            setOnClickListener { open(p.id, false) }
+            setOnLongClickListener { projectMenu(p); true }
+        }
+        val img = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = Ui.rounded(Palette.PLAN_BG, dp(10).toFloat())
+            if (p.walls.isNotEmpty() || p.furniture.isNotEmpty()) {
+                setImageBitmap(Exporter.planBitmap(p, dp(300), dp(180), resources.displayMetrics.density * 0.6f))
+            }
+        }
+        c.addView(img, Ui.lp(-1, dp(180)))
+        c.addView(Ui.text(this, p.name, 17f, Palette.TEXT, true).apply { setPadding(dp(4), dp(10), dp(4), 0) })
+        val date = SimpleDateFormat("d MMM yyyy · HH:mm", Locale.FRANCE).format(Date(p.modified))
+        val rooms = p.rooms()
+        c.addView(Ui.text(this, "${rooms.size} pièce(s) · ${Geo.area(p.totalArea())} · ${p.furniture.size} meuble(s)\nModifié le $date", 13f, Palette.TEXT_SOFT).apply {
+            setPadding(dp(4), dp(2), dp(4), 0)
+        })
+        return c
+    }
+
+    private fun open(id: String, autoScan: Boolean) {
+        startActivity(
+            Intent(this, EditorActivity::class.java)
+                .putExtra(EditorActivity.EXTRA_ID, id)
+                .putExtra(EditorActivity.EXTRA_AUTO_SCAN, autoScan)
+        )
+    }
+
+    private fun newProject(scan: Boolean) {
+        val n = store.list().size + 1
+        val p = store.create(if (scan) "Pièce scannée $n" else "Projet $n")
+        open(p.id, scan)
+    }
+
+    private fun projectMenu(p: Project) {
+        AlertDialog.Builder(this)
+            .setTitle(p.name)
+            .setItems(arrayOf("Renommer", "Dupliquer", "Supprimer")) { _, which ->
+                when (which) {
+                    0 -> rename(p)
+                    1 -> {
+                        val copy = ProjectJson.fromJson(ProjectJson.toJson(p))
+                        copy.id = UUID.randomUUID().toString()
+                        copy.name = p.name + " (copie)"
+                        store.save(copy)
+                        refresh()
+                    }
+                    2 -> AlertDialog.Builder(this)
+                        .setTitle("Supprimer « ${p.name} » ?")
+                        .setMessage("Cette action est définitive.")
+                        .setPositiveButton("Supprimer") { _, _ -> store.delete(p.id); refresh() }
+                        .setNegativeButton("Annuler", null)
+                        .show()
+                    else -> {}
+                }
+            }
+            .show()
+    }
+
+    private fun rename(p: Project) {
+        val input = EditText(this).apply {
+            setText(p.name)
+            setSingleLine(true)
+            setSelectAllOnFocus(true)
+        }
+        val box = FrameLayout(this).apply {
+            setPadding(dp(22), dp(8), dp(22), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Renommer")
+            .setView(box)
+            .setPositiveButton("OK") { _, _ ->
+                val n = input.text.toString().trim()
+                if (n.isNotEmpty()) {
+                    p.name = n
+                    store.save(p)
+                    refresh()
+                }
+            }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun importProject() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, REQ_IMPORT)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_IMPORT || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            val text = contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: return
+            val p = store.importJson(text)
+            Ui.toast(this, "Projet importé : ${p.name}")
+            open(p.id, false)
+        } catch (e: Exception) {
+            Ui.toast(this, "Ce fichier n'est pas un projet Plan 3D")
+        }
+    }
+}
