@@ -297,23 +297,32 @@ class PlanPainter(private val dp: Float) {
     }
 
     private fun drawDimensions(c: Canvas, p: Project, t: PlanTransform) {
-        text.textSize = 11f * dp
-        text.color = Palette.DIM_TEXT
+        text.textSize = 11.5f * dp
         text.isFakeBoldText = false
+        val rooms = p.rooms()
         for (w in p.walls) {
             val len = w.length
             val screenLen = len * t.scale
             if (screenLen < 55f * dp) continue
             val mid = (w.a + w.b) * 0.5f
-            val n = w.dir.perp()
-            val off = w.thickness / 2f * t.scale + 11f * dp
+            var n = w.dir.perp()
+            // la cote se place du côté extérieur de la pièce, pour ne pas chevaucher les meubles
+            val probe = mid + n * (w.thickness / 2f + 0.2f)
+            if (rooms.any { Geo.pointInPolygon(probe, it.points) }) n = n * -1f
+            val off = w.thickness / 2f * t.scale + 13f * dp
             val mx = t.sx(mid.x) + n.x * off
             val my = t.sy(mid.y) + n.y * off
             var ang = Geo.deg(atan2(w.dir.y, w.dir.x))
             if (ang > 90f || ang < -90f) ang += 180f
+            val label = Geo.length(len)
+            val tw = text.measureText(label)
             c.save()
             c.rotate(ang, mx, my)
-            c.drawText(Geo.length(len), mx, my + 4f * dp, text)
+            fill.color = Palette.withAlpha(Palette.PLAN_BG, 235)
+            rect.set(mx - tw / 2f - 6f * dp, my - 9f * dp, mx + tw / 2f + 6f * dp, my + 8f * dp)
+            c.drawRoundRect(rect, 6f * dp, 6f * dp, fill)
+            text.color = Palette.DIM_TEXT
+            c.drawText(label, mx, my + 4f * dp, text)
             c.restore()
         }
     }

@@ -26,6 +26,8 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.text.TextUtils
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -128,12 +130,17 @@ class InspirationActivity : Activity() {
             setBackgroundColor(Palette.BAR)
             setPadding(dp(8), 0, dp(10), 0)
         }
-        fun add(v: View) = bar.addView(v, Ui.lp(-2, dp(44)).apply { leftMargin = dp(6) })
-        add(Ui.button(this, "‹  Plan", Ui.Style.DARK) { done() })
+        bar.addView(Ui.button(this, "‹  Plan", Ui.Style.DARK) { done() }, Ui.lp(-2, dp(44)).apply { leftMargin = dp(6) })
         bar.addView(Ui.text(this, "✨  Inspirations · ${project.name}", 18f, Color.WHITE, true).apply {
             setPadding(dp(14), 0, dp(8), 0)
             gravity = Gravity.CENTER_VERTICAL
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+            minWidth = dp(90)
         }, Ui.lp(0, -1, 1f))
+        val actions = Ui.row(this)
+        bar.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(actions) }, Ui.lp(-2, -1))
+        fun add(v: View) = actions.addView(v, Ui.lp(-2, dp(44)).apply { leftMargin = dp(6) })
         add(Ui.button(this, "📌  Pinterest", Ui.Style.DARK) { openPinterest() })
         add(Ui.button(this, "🖼️  Galerie", Ui.Style.PRIMARY) { pickGallery() })
         add(Ui.button(this, "🔗  Lien", Ui.Style.DARK) { askLink() })

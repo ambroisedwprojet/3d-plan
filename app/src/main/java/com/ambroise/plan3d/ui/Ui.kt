@@ -127,10 +127,15 @@ object Ui {
     fun buttonRow(ctx: Context, vararg buttons: Button): LinearLayout {
         val r = row(ctx)
         buttons.forEachIndexed { i, b ->
-            val p = lp(0, dp(ctx, 44), 1f)
+            val p = lp(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             if (i > 0) p.leftMargin = dp(ctx, 8)
+            b.minHeight = dp(ctx, 44)
+            b.minimumHeight = dp(ctx, 44)
+            b.maxLines = 2
+            b.setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
             r.addView(b, p)
         }
+        r.gravity = Gravity.CENTER_VERTICAL
         return r
     }
 

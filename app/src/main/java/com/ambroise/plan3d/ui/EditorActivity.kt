@@ -15,6 +15,8 @@ import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.text.TextUtils
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.ScrollView
@@ -88,7 +90,7 @@ class EditorActivity : Activity() {
         root.addView(buildTopBar(), Ui.lp(-1, dp(60)))
 
         val body = Ui.row(this).apply { gravity = Gravity.NO_GRAVITY }
-        body.addView(buildToolbar(), Ui.lp(dp(96), -1))
+        body.addView(buildToolbar(), Ui.lp(dp(108), -1))
 
         val content = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         plan = PlanView(this, state)
@@ -151,20 +153,29 @@ class EditorActivity : Activity() {
             setBackgroundColor(Palette.BAR)
             setPadding(dp(8), 0, dp(10), 0)
         }
-        fun add(v: View, w: Int = -2) = bar.addView(v, Ui.lp(w, dp(44)).apply { leftMargin = dp(6) })
-
-        add(Ui.button(this, "‹  Projets", Ui.Style.DARK) { finish() })
+        bar.addView(Ui.button(this, "‹  Projets", Ui.Style.DARK) { finish() }, Ui.lp(-2, dp(44)).apply { leftMargin = dp(6) })
         titleView = Ui.text(this, state.project.name, 18f, Color.WHITE, true).apply {
             setPadding(dp(14), 0, dp(8), 0)
             gravity = Gravity.CENTER_VERTICAL
+            setSingleLine(true)
+            ellipsize = TextUtils.TruncateAt.END
+            minWidth = dp(90)
             setOnClickListener { renameProject() }
         }
         bar.addView(titleView, Ui.lp(0, -1, 1f))
+        // Les boutons d'action défilent si la fenêtre est étroite (fenêtre flottante, écran partagé).
+        val actions = Ui.row(this)
+        val hs = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(actions)
+        }
+        bar.addView(hs, Ui.lp(-2, -1))
+        fun add(v: View, w: Int = -2) = actions.addView(v, Ui.lp(w, dp(44)).apply { leftMargin = dp(6) })
 
-        undoBtn = Ui.button(this, "↶", Ui.Style.DARK) { if (state.undo()) rebuildPanel() }
-        redoBtn = Ui.button(this, "↷", Ui.Style.DARK) { if (state.redo()) rebuildPanel() }
-        undoBtn.textSize = 20f
-        redoBtn.textSize = 20f
+        undoBtn = Ui.button(this, "↩", Ui.Style.DARK) { if (state.undo()) rebuildPanel() }
+        redoBtn = Ui.button(this, "↪", Ui.Style.DARK) { if (state.redo()) rebuildPanel() }
+        undoBtn.textSize = 22f
+        redoBtn.textSize = 22f
         add(undoBtn, dp(54))
         add(redoBtn, dp(54))
 
@@ -174,7 +185,7 @@ class EditorActivity : Activity() {
             viewButtons.add(b)
             seg.addView(b, Ui.lp(-2, -1))
         }
-        bar.addView(seg, Ui.lp(-2, dp(44)).apply { leftMargin = dp(14); rightMargin = dp(8) })
+        actions.addView(seg, Ui.lp(-2, dp(44)).apply { leftMargin = dp(14); rightMargin = dp(8) })
 
         add(Ui.button(this, "✨  Inspirations", Ui.Style.DARK) { openInspirations() })
         add(Ui.button(this, "📷  Scanner", Ui.Style.PRIMARY) { startScan(ScanActivity.MODE_ROOM) })
@@ -189,15 +200,19 @@ class EditorActivity : Activity() {
         val scroll = ScrollView(this).apply { setBackgroundColor(Palette.BAR) }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(10), dp(8), dp(10))
+            setPadding(dp(6), dp(10), dp(6), dp(10))
         }
         for (t in Tool.values()) {
             val b = Ui.button(this, "${t.emoji}\n${t.label}", Ui.Style.TOOL) { state.setTool(t) }
-            b.textSize = 13f
+            b.textSize = 12.5f
             b.gravity = Gravity.CENTER
-            b.setLineSpacing(0f, 1.1f)
+            b.setLineSpacing(0f, 1.05f)
+            b.setPadding(dp(2), dp(6), dp(2), dp(6))
+            b.maxLines = 2
+            b.minHeight = dp(64)
+            b.minimumHeight = dp(64)
             toolButtons[t] = b
-            col.addView(b, Ui.lp(-1, dp(68)).apply { bottomMargin = dp(6) })
+            col.addView(b, Ui.lp(-1, -2).apply { bottomMargin = dp(6) })
         }
         scroll.addView(col)
         return scroll
@@ -272,6 +287,7 @@ class EditorActivity : Activity() {
         divider.visibility = if (viewMode == 2) View.VISIBLE else View.GONE
         viewButtons.forEachIndexed { i, b -> Ui.styleButton(b, if (i == viewMode) Ui.Style.TOOL_ON else Ui.Style.TOOL) }
         if (viewMode != 0) scene.rebuild()
+        if (viewMode != 1) plan.post { plan.fitToProject() }
     }
 
     private fun scheduleSave() {
@@ -356,10 +372,10 @@ class EditorActivity : Activity() {
 
         add(Ui.section(this, "Créer une pièce"))
         addButtons(
-            Ui.button(this, "📐  Aux dimensions…") { manualRoomDialog() },
+            Ui.button(this, "📐  Dimensions") { manualRoomDialog() },
             Ui.button(this, "📷  Scanner", Ui.Style.PRIMARY) { startScan(ScanActivity.MODE_ROOM) }
         )
-        addButtons(Ui.button(this, "🛋️  Scanner seulement des meubles") { startScan(ScanActivity.MODE_ROOM, furnitureOnly = true) })
+        addButtons(Ui.button(this, "🛋️  Scanner des meubles") { startScan(ScanActivity.MODE_ROOM, furnitureOnly = true) })
 
         add(Ui.section(this, "Réglages"))
         add(Ui.numberField(this, "Hauteur sous plafond", state.project.wallHeight * 100f, "cm") { v ->

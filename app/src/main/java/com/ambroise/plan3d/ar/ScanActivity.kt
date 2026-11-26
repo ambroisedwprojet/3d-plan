@@ -300,8 +300,13 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             buildBar()
         })
         add(row2, Ui.button(this, "✕", Ui.Style.DARK) { confirmQuit() })
-        if (row1.childCount > 0) bar.addView(row1)
-        bar.addView(row2)
+        // les rangées défilent si l'écran ou la fenêtre est étroite
+        fun scrollable(r: LinearLayout) = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(r)
+        }
+        if (row1.childCount > 0) bar.addView(scrollable(row1))
+        bar.addView(scrollable(row2))
     }
 
     private fun chooseElement() {
