@@ -6,9 +6,15 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageFormat
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.YuvImage
+import android.media.Image
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
@@ -19,6 +25,7 @@ import android.text.InputType
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -28,8 +35,11 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.ambroise.plan3d.gl.GlUtil
+import com.ambroise.plan3d.model.Capture
+import com.ambroise.plan3d.model.FixtureCatalog
 import com.ambroise.plan3d.model.FurnitureCatalog
 import com.ambroise.plan3d.model.Geo
+import com.ambroise.plan3d.model.Mount
 import com.ambroise.plan3d.model.Vec2
 import com.ambroise.plan3d.ui.Palette
 import com.ambroise.plan3d.ui.Ui
@@ -44,7 +54,10 @@ import com.google.ar.core.Pose
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
 import com.google.ar.core.exceptions.CameraNotAvailableException
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.microedition.khronos.egl.EGLConfig
@@ -62,8 +75,8 @@ import kotlin.math.sqrt
 
 /**
  * Scan AR (ARCore).
- * Mode pièce : 1) on vise chaque coin au ras du sol → murs ; 2) on scanne les meubles
- * (2 coins avant, 1 coin arrière, puis le dessus) → chaque meuble devient un objet 3D séparé.
+ * Étape 1 : les coins de la pièce au ras du sol → murs.
+ * Étape 2 : meubles, éléments (prises, radiateurs…), portes et fenêtres, hauteur sous plafond.
  * Mode mètre : mesures libres.
  */
 class ScanActivity : Activity(), GLSurfaceView.Renderer {
@@ -78,21 +91,39 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         const val RES_FURN = "furn"
         const val RES_FURN_TYPES = "furnTypes"
         const val RES_FURN_COLORS = "furnColors"
+        const val RES_FIX = "fix"
+        const val RES_FIX_TYPES = "fixTypes"
+        const val RES_FIX_PHOTOS = "fixPhotos"
+        const val RES_OPENINGS = "openings"
         private const val REQ_CAMERA = 11
         private const val ACT_ADD = 1
         private const val ACT_UNDO = 2
         private const val ACT_CLEAR = 3
+        private const val ACT_RESET_PENDING = 4
         private const val TAG = "Plan3D-AR"
         private const val PREVIEW_WALL_H = 2.5f
+        private const val KIND_WALL = 0
+        private const val KIND_FLOOR = 1
+        private const val KIND_CEILING = 2
     }
 
-    private enum class Phase { WALLS, FURNITURE }
+    private enum class Phase { WALLS, DETAILS }
+    private enum class Sub(val label: String) { FURNITURE("🛋️  Meubles"), ELEMENT("🔌  Éléments"), OPENING("🚪  Portes et fenêtres"), CEILING("📏  Plafond") }
+
+    /** Surface visée : point, type de surface, normale horizontale (vers la pièce) pour un mur. */
+    private class SurfaceHit(val p: FloatArray, val kind: Int, val nx: Float, val nz: Float)
 
     /** Meuble scanné : coins avant A et B, coin arrière C (au sol, repère monde), hauteur, couleur. */
     private class Scanned(val a: FloatArray, val b: FloatArray, val c: FloatArray, val h: Float, val color: Int, var type: String)
 
+    private class ScannedFixture(val type: String, val pts: List<FloatArray>, val kind: Int, val nx: Float, val nz: Float, val photo: String?)
+
+    private class ScannedOpening(val p1: FloatArray, val p2: FloatArray, val nx: Float, val nz: Float)
+
     private var mode = MODE_ROOM
     @Volatile private var phase = Phase.WALLS
+    @Volatile private var sub = Sub.FURNITURE
+    @Volatile private var elemType = "prise"
     private var session: Session? = null
     private var installRequested = false
     private lateinit var surface: GLSurfaceView
@@ -110,14 +141,24 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     @Volatile private var floorY: Float? = null
     @Volatile private var tracking = false
     @Volatile private var target: FloatArray? = null
+    private var currentHit: SurfaceHit? = null
     private var lastUi = 0L
 
     // Meubles
     private val furnPts = ArrayList<FloatArray>()
-    @Volatile private var furnPtsSnapshot: List<FloatArray> = emptyList()
+    @Volatile private var pendingPts: List<FloatArray> = emptyList()
     @Volatile private var pendingHeight = 0f
     private val scanned = CopyOnWriteArrayList<Scanned>()
     @Volatile private var awaiting: Scanned? = null
+
+    // Éléments, ouvertures, plafond
+    private val elemPts = ArrayList<FloatArray>()
+    private var elemFirst: SurfaceHit? = null
+    private val scannedFx = CopyOnWriteArrayList<ScannedFixture>()
+    private val openPts = ArrayList<FloatArray>()
+    private var openFirst: SurfaceHit? = null
+    private val scannedOpenings = CopyOnWriteArrayList<ScannedOpening>()
+    @Volatile private var measuredCeiling: Float? = null
 
     private val view = FloatArray(16)
     private val proj = FloatArray(16)
@@ -132,7 +173,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         mode = intent.getIntExtra(EXTRA_MODE, MODE_ROOM)
-        if (mode == MODE_ROOM && intent.getBooleanExtra(EXTRA_START_FURNITURE, false)) phase = Phase.FURNITURE
+        if (mode == MODE_ROOM && intent.getBooleanExtra(EXTRA_START_FURNITURE, false)) phase = Phase.DETAILS
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val root = FrameLayout(this)
@@ -165,8 +206,8 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         })
 
         bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             setPadding(Ui.dp(this@ScanActivity, 10), Ui.dp(this@ScanActivity, 8), Ui.dp(this@ScanActivity, 10), Ui.dp(this@ScanActivity, 8))
             background = Ui.rounded(Color.argb(200, 20, 28, 30), Ui.dp(this@ScanActivity, 18).toFloat())
         }
@@ -181,52 +222,86 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
 
     private fun buildBar() {
         bar.removeAllViews()
-        fun add(b: Button) {
-            bar.addView(b, LinearLayout.LayoutParams(-2, Ui.dp(this, 54)).apply {
-                setMargins(Ui.dp(this@ScanActivity, 5), 0, Ui.dp(this@ScanActivity, 5), 0)
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        fun add(row: LinearLayout, b: Button, h: Int = 54) {
+            row.addView(b, LinearLayout.LayoutParams(-2, Ui.dp(this, h)).apply {
+                setMargins(Ui.dp(this@ScanActivity, 5), Ui.dp(this@ScanActivity, 3), Ui.dp(this@ScanActivity, 5), Ui.dp(this@ScanActivity, 3))
             })
         }
         if (mode == MODE_MEASURE) {
-            add(Ui.button(this, "＋  Point", Ui.Style.PRIMARY) { actions.add(ACT_ADD) })
-            add(Ui.button(this, "↶  Annuler", Ui.Style.DARK) { actions.add(ACT_UNDO) })
-            add(Ui.button(this, "Effacer", Ui.Style.DARK) { actions.add(ACT_CLEAR) })
+            add(row2, Ui.button(this, "＋  Point", Ui.Style.PRIMARY) { actions.add(ACT_ADD) })
+            add(row2, Ui.button(this, "↶  Annuler", Ui.Style.DARK) { actions.add(ACT_UNDO) })
+            add(row2, Ui.button(this, "Effacer", Ui.Style.DARK) { actions.add(ACT_CLEAR) })
         } else if (phase == Phase.WALLS) {
-            add(Ui.button(this, "＋  Coin", Ui.Style.PRIMARY) { actions.add(ACT_ADD) })
-            add(Ui.button(this, "↶  Annuler", Ui.Style.DARK) { actions.add(ACT_UNDO) })
+            add(row2, Ui.button(this, "＋  Coin", Ui.Style.PRIMARY) { actions.add(ACT_ADD) })
+            add(row2, Ui.button(this, "↶  Annuler", Ui.Style.DARK) { actions.add(ACT_UNDO) })
             lateinit var angle: Button
             angle = Ui.button(this, if (rightAngles) "📐  Angles droits : oui" else "📐  Angles droits : non", Ui.Style.DARK) {
                 rightAngles = !rightAngles
                 angle.text = if (rightAngles) "📐  Angles droits : oui" else "📐  Angles droits : non"
             }
-            add(angle)
-            add(Ui.button(this, "🛋️  Murs finis → meubles", Ui.Style.PRIMARY) { toFurniturePhase() })
-            add(Ui.button(this, "✓  Terminer", Ui.Style.DARK) { finishScan() })
+            add(row2, angle)
+            add(row2, Ui.button(this, "Murs finis → étape 2", Ui.Style.PRIMARY) { toDetailsPhase() })
+            add(row2, Ui.button(this, "✓  Terminer", Ui.Style.DARK) { finishScan() })
         } else {
-            add(Ui.button(this, "＋  Point", Ui.Style.PRIMARY) { actions.add(ACT_ADD) })
-            add(Ui.button(this, "↶  Annuler", Ui.Style.DARK) { actions.add(ACT_UNDO) })
-            add(Ui.button(this, "✓  Terminer le scan", Ui.Style.PRIMARY) { finishScan() })
+            for (sm in Sub.values()) {
+                val b = Ui.button(this, sm.label, if (sm == sub) Ui.Style.CHIP_ON else Ui.Style.DARK) {
+                    sub = sm
+                    actions.add(ACT_RESET_PENDING)
+                    buildBar()
+                }
+                b.textSize = 14f
+                add(row1, b, 44)
+            }
+            if (sub == Sub.ELEMENT) {
+                val t = FixtureCatalog.byId(elemType)
+                val b = Ui.button(this, "${t.emoji}  ${t.label}  ▾", Ui.Style.PRIMARY) { chooseElement() }
+                b.textSize = 14f
+                add(row1, b, 44)
+            }
+            add(row2, Ui.button(this, "＋  Point", Ui.Style.PRIMARY) { actions.add(ACT_ADD) })
+            add(row2, Ui.button(this, "↶  Annuler", Ui.Style.DARK) { actions.add(ACT_UNDO) })
+            add(row2, Ui.button(this, "✓  Terminer le scan", Ui.Style.PRIMARY) { finishScan() })
         }
-        add(Ui.button(this, "✕", Ui.Style.DARK) { confirmQuit() })
+        add(row2, Ui.button(this, "✕", Ui.Style.DARK) { confirmQuit() })
+        if (row1.childCount > 0) bar.addView(row1)
+        bar.addView(row2)
     }
 
-    private fun toFurniturePhase() {
+    private fun chooseElement() {
+        val types = FixtureCatalog.types
+        val labels = types.map { "${it.emoji}  ${it.label}   ·  ${it.group}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Que veux-tu scanner ?")
+            .setItems(labels) { _, which ->
+                elemType = types[which].id
+                actions.add(ACT_RESET_PENDING)
+                buildBar()
+            }
+            .show()
+    }
+
+    private fun toDetailsPhase() {
         val n = points.size
         if (n in 1..2) {
-            Toast.makeText(this, "Place au moins 3 coins, ou annule-les pour scanner seulement des meubles", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Place au moins 3 coins, ou annule-les pour scanner seulement des meubles ou des éléments", Toast.LENGTH_LONG).show()
             return
         }
-        phase = Phase.FURNITURE
+        phase = Phase.DETAILS
         buildBar()
     }
 
+    private fun hasContent() = points.isNotEmpty() || scanned.isNotEmpty() || scannedFx.isNotEmpty() || scannedOpenings.isNotEmpty()
+
     private fun confirmQuit() {
-        if (points.isEmpty() && scanned.isEmpty()) {
+        if (!hasContent()) {
             finish()
             return
         }
         AlertDialog.Builder(this)
             .setTitle("Quitter sans enregistrer ?")
-            .setMessage("Les murs et les meubles scannés seront perdus.")
+            .setMessage("Tout ce qui a été scanné sera perdu.")
             .setPositiveButton("Quitter") { _, _ -> finish() }
             .setNegativeButton("Continuer", null)
             .show()
@@ -330,6 +405,8 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         }
     }
 
+    private fun toast(msg: String) = runOnUiThread { Toast.makeText(this, msg, Toast.LENGTH_SHORT).show() }
+
     // ------------------------------------------------------------------ rendu AR
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -373,16 +450,9 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             if (mode == MODE_MEASURE || anchors.isEmpty()) updateFloor(s)
 
             val current = cornerPositions()
-            val tgt: FloatArray? = when {
-                mode == MODE_MEASURE -> measureTarget(frame, camPose)
-                phase == Phase.WALLS -> roomTarget(camPose, current)
-                furnPts.size < 3 -> floorTarget(camPose, current)
-                else -> null
-            }
+            currentHit = null
+            val tgt: FloatArray? = computeTarget(frame, camPose, current)
             target = tgt
-            if (mode == MODE_ROOM && phase == Phase.FURNITURE && furnPts.size == 3) {
-                pendingHeight = heightTarget(camPose, current)
-            }
 
             while (true) {
                 val a = actions.poll() ?: break
@@ -390,17 +460,60 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                     ACT_ADD -> onAdd(s, frame, tgt, current)
                     ACT_UNDO -> onUndo()
                     ACT_CLEAR -> { for (an in anchors) an.detach(); anchors.clear() }
+                    ACT_RESET_PENDING -> { furnPts.clear(); elemPts.clear(); openPts.clear(); elemFirst = null; openFirst = null }
                     else -> {}
                 }
             }
 
             val pts = cornerPositions()
             points = pts
-            furnPtsSnapshot = ArrayList(furnPts)
+            pendingPts = when (sub) {
+                Sub.FURNITURE -> ArrayList(furnPts)
+                Sub.ELEMENT -> ArrayList(elemPts)
+                Sub.OPENING -> ArrayList(openPts)
+                Sub.CEILING -> emptyList()
+            }
             drawOverlay(pts, tgt, camPos)
             updateUi()
         } catch (t: Throwable) {
             Log.e(TAG, "Erreur AR", t)
+        }
+    }
+
+    private fun computeTarget(frame: Frame, camPose: Pose, current: List<FloatArray>): FloatArray? {
+        if (mode == MODE_MEASURE) return measureTarget(frame, camPose)
+        if (phase == Phase.WALLS) return roomTarget(camPose, current)
+        return when (sub) {
+            Sub.FURNITURE -> {
+                if (furnPts.size < 3) floorTarget(camPose, current)
+                else {
+                    pendingHeight = heightTarget(camPose, current)
+                    null
+                }
+            }
+            Sub.ELEMENT -> {
+                val t = FixtureCatalog.byId(elemType)
+                when (t.capture) {
+                    Capture.POINT -> surfaceHit(frame, camPose, current)?.also { currentHit = it }?.p
+                    Capture.RECT -> {
+                        val first = elemFirst
+                        if (elemPts.isEmpty() || first == null) surfaceHit(frame, camPose, current)?.also { currentHit = it }?.p
+                        else planeOf(first, current)?.let { rayPlane(camPose, it) }
+                    }
+                    Capture.FOOTPRINT -> floorTarget(camPose, current)
+                    Capture.LINE -> {
+                        val fy = floorLevel(current) ?: return null
+                        rayPlane(camPose, floatArrayOf(0f, fy + ceilingHeight(), 0f, 0f, 1f, 0f))
+                    }
+                }
+            }
+            Sub.OPENING -> {
+                val first = openFirst
+                if (openPts.isEmpty() || first == null) {
+                    surfaceHit(frame, camPose, current)?.takeIf { it.kind == KIND_WALL }?.also { currentHit = it }?.p
+                } else planeOf(first, current)?.let { rayPlane(camPose, it) }
+            }
+            Sub.CEILING -> surfaceHit(frame, camPose, current)?.takeIf { it.kind == KIND_WALL }?.also { currentHit = it }?.p
         }
     }
 
@@ -411,17 +524,46 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     /** Hauteur du sol : celle des coins de la pièce si elle existe, sinon le plan horizontal le plus bas. */
     private fun floorLevel(corners: List<FloatArray>): Float? = if (corners.isNotEmpty()) corners[0][1] else floorY
 
+    private fun ceilingHeight(): Float = measuredCeiling ?: 2.5f
+
     private fun onAdd(s: Session, frame: Frame, tgt: FloatArray?, current: List<FloatArray>) {
         if (mode == MODE_MEASURE || phase == Phase.WALLS) {
             if (tgt != null) addPoint(s, tgt, current)
             return
         }
+        when (sub) {
+            Sub.FURNITURE -> addFurniturePoint(frame, tgt, current)
+            Sub.ELEMENT -> addElementPoint(frame, tgt, current)
+            Sub.OPENING -> {
+                if (tgt == null) return
+                if (openPts.isEmpty()) {
+                    val hit = currentHit ?: return
+                    openFirst = hit
+                    openPts.add(tgt)
+                } else {
+                    val first = openFirst ?: return
+                    scannedOpenings.add(ScannedOpening(openPts[0], tgt, first.nx, first.nz))
+                    openPts.clear()
+                    openFirst = null
+                    toast("Ouverture ajoutée ✓")
+                }
+            }
+            Sub.CEILING -> {
+                val fy = floorLevel(current) ?: return
+                if (tgt == null) return
+                val h = (tgt[1] - fy).coerceIn(1.8f, 6f)
+                measuredCeiling = h
+                toast("Hauteur sous plafond : ${fmt(h)}")
+            }
+        }
+    }
+
+    private fun addFurniturePoint(frame: Frame, tgt: FloatArray?, current: List<FloatArray>) {
         if (awaiting != null) return
         if (furnPts.size < 3) {
             if (tgt != null) furnPts.add(tgt)
             return
         }
-        // 4e appui : on valide la hauteur, on prend la couleur puis on demande le type
         val fy = floorLevel(current) ?: return
         val a = furnPts[0]
         val b = furnPts[1]
@@ -436,14 +578,50 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         runOnUiThread { askType(item) }
     }
 
+    private fun addElementPoint(frame: Frame, tgt: FloatArray?, current: List<FloatArray>) {
+        if (tgt == null) return
+        val t = FixtureCatalog.byId(elemType)
+        val needed = when (t.capture) {
+            Capture.POINT -> 1
+            Capture.RECT, Capture.LINE -> 2
+            Capture.FOOTPRINT -> 3
+        }
+        if (elemPts.isEmpty()) {
+            val hit = currentHit
+            elemFirst = hit ?: SurfaceHit(tgt, if (t.capture == Capture.LINE) KIND_CEILING else KIND_FLOOR, 0f, 0f)
+        }
+        elemPts.add(tgt)
+        if (elemPts.size < needed) return
+        val first = elemFirst ?: return
+        val photo = capturePhoto(frame)
+        scannedFx.add(ScannedFixture(t.id, ArrayList(elemPts), first.kind, first.nx, first.nz, photo))
+        elemPts.clear()
+        elemFirst = null
+        val n = scannedFx.count { it.type == t.id }
+        toast("${t.label} ajouté(e) ✓  ($n)")
+    }
+
     private fun onUndo() {
         if (mode == MODE_MEASURE || phase == Phase.WALLS) {
             if (anchors.isNotEmpty()) anchors.removeAt(anchors.size - 1).detach()
             return
         }
-        if (awaiting != null) return
-        if (furnPts.isNotEmpty()) furnPts.removeAt(furnPts.size - 1)
-        else if (scanned.isNotEmpty()) scanned.removeAt(scanned.size - 1)
+        when (sub) {
+            Sub.FURNITURE -> {
+                if (awaiting != null) return
+                if (furnPts.isNotEmpty()) furnPts.removeAt(furnPts.size - 1)
+                else if (scanned.isNotEmpty()) scanned.removeAt(scanned.size - 1)
+            }
+            Sub.ELEMENT -> {
+                if (elemPts.isNotEmpty()) { elemPts.removeAt(elemPts.size - 1); if (elemPts.isEmpty()) elemFirst = null }
+                else if (scannedFx.isNotEmpty()) scannedFx.removeAt(scannedFx.size - 1)
+            }
+            Sub.OPENING -> {
+                if (openPts.isNotEmpty()) { openPts.clear(); openFirst = null }
+                else if (scannedOpenings.isNotEmpty()) scannedOpenings.removeAt(scannedOpenings.size - 1)
+            }
+            Sub.CEILING -> measuredCeiling = null
+        }
     }
 
     private fun updateFloor(s: Session) {
@@ -456,6 +634,111 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             if (minY == null || y < minY) minY = y
         }
         if (minY != null) floorY = minY
+    }
+
+    // ------------------------------------------------------------------ visée
+
+    /** Intersection du rayon central avec un plan [px, py, pz, nx, ny, nz]. */
+    private fun rayPlane(camPose: Pose, plane: FloatArray): FloatArray? {
+        val z = camPose.zAxis
+        val dx = -z[0]
+        val dy = -z[1]
+        val dz = -z[2]
+        val denom = dx * plane[3] + dy * plane[4] + dz * plane[5]
+        if (abs(denom) < 1e-3f) return null
+        val t = ((plane[0] - camPose.tx()) * plane[3] + (plane[1] - camPose.ty()) * plane[4] + (plane[2] - camPose.tz()) * plane[5]) / denom
+        if (t <= 0f || t > 15f) return null
+        return floatArrayOf(camPose.tx() + dx * t, camPose.ty() + dy * t, camPose.tz() + dz * t)
+    }
+
+    private fun planeOf(h: SurfaceHit, corners: List<FloatArray>): FloatArray? = when (h.kind) {
+        KIND_WALL -> floatArrayOf(h.p[0], h.p[1], h.p[2], h.nx, 0f, h.nz)
+        else -> floatArrayOf(h.p[0], h.p[1], h.p[2], 0f, 1f, 0f)
+    }
+
+    /** Surface visée : murs, sol et plafond de la pièce scannée ; à défaut, surfaces détectées par ARCore. */
+    private fun surfaceHit(frame: Frame, camPose: Pose, corners: List<FloatArray>): SurfaceHit? {
+        val fy = floorLevel(corners)
+        if (corners.size >= 3 && fy != null) {
+            val z = camPose.zAxis
+            val dx = -z[0]
+            val dy = -z[1]
+            val dz = -z[2]
+            val ox = camPose.tx()
+            val oy = camPose.ty()
+            val oz = camPose.tz()
+            val ceil = fy + ceilingHeight()
+            val poly = corners.map { Vec2(it[0], it[2]) }
+            val sign = if (Geo.polygonArea(poly) > 0f) 1f else -1f
+            var best: SurfaceHit? = null
+            var bt = Float.MAX_VALUE
+            val n = corners.size
+            for (i in 0 until n) {
+                val a = corners[i]
+                val b = corners[(i + 1) % n]
+                val ex = b[0] - a[0]
+                val ez = b[2] - a[2]
+                val len = sqrt(ex * ex + ez * ez)
+                if (len < 0.05f) continue
+                // normale vers l'intérieur de la pièce
+                val nx = -ez / len * sign
+                val nz = ex / len * sign
+                val denom = dx * nx + dz * nz
+                if (abs(denom) < 1e-3f) continue
+                val t = ((a[0] - ox) * nx + (a[2] - oz) * nz) / denom
+                if (t <= 0f || t >= bt || t > 15f) continue
+                val px = ox + dx * t
+                val py = oy + dy * t
+                val pz = oz + dz * t
+                val u = ((px - a[0]) * ex + (pz - a[2]) * ez) / (len * len)
+                if (u < -0.02f || u > 1.02f || py < fy - 0.05f || py > ceil + 0.3f) continue
+                bt = t
+                best = SurfaceHit(floatArrayOf(px, py, pz), KIND_WALL, nx, nz)
+            }
+            if (abs(dy) > 1e-3f) {
+                for ((level, kind) in listOf(fy to KIND_FLOOR, ceil to KIND_CEILING)) {
+                    val t = (level - oy) / dy
+                    if (t <= 0f || t >= bt || t > 15f) continue
+                    val px = ox + dx * t
+                    val pz = oz + dz * t
+                    if (!Geo.pointInPolygon(Vec2(px, pz), poly)) continue
+                    bt = t
+                    best = SurfaceHit(floatArrayOf(px, level, pz), kind, 0f, 0f)
+                }
+            }
+            return best
+        }
+        // Sans pièce scannée : surfaces détectées par ARCore
+        val hits = frame.hitTest(vw / 2f, vh / 2f)
+        for (h in hits) {
+            val tr = h.trackable
+            val p = h.hitPose
+            if (tr is Plane && tr.isPoseInPolygon(p)) {
+                val pt = floatArrayOf(p.tx(), p.ty(), p.tz())
+                return when (tr.type) {
+                    Plane.Type.VERTICAL -> {
+                        val ny = tr.centerPose.yAxis
+                        var nx = ny[0]
+                        var nz = ny[2]
+                        val l = sqrt(nx * nx + nz * nz).coerceAtLeast(1e-4f)
+                        nx /= l; nz /= l
+                        // la normale doit regarder vers la caméra
+                        if ((camPose.tx() - pt[0]) * nx + (camPose.tz() - pt[2]) * nz < 0f) { nx = -nx; nz = -nz }
+                        SurfaceHit(pt, KIND_WALL, nx, nz)
+                    }
+                    Plane.Type.HORIZONTAL_DOWNWARD_FACING -> SurfaceHit(pt, KIND_CEILING, 0f, 0f)
+                    else -> SurfaceHit(pt, KIND_FLOOR, 0f, 0f)
+                }
+            }
+        }
+        val h = hits.firstOrNull() ?: return null
+        val p = h.hitPose
+        val z = camPose.zAxis
+        var nx = z[0]
+        var nz = z[2]
+        val l = sqrt(nx * nx + nz * nz).coerceAtLeast(1e-4f)
+        nx /= l; nz /= l
+        return SurfaceHit(floatArrayOf(p.tx(), p.ty(), p.tz()), KIND_WALL, nx, nz)
     }
 
     /** Intersection du centre de l'écran avec le plan du sol. */
@@ -511,16 +794,8 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         val l = sqrt(nx * nx + nz * nz)
         if (l < 1e-4f) return pendingHeight
         nx /= l; nz /= l
-        val z = camPose.zAxis
-        val dx = -z[0]
-        val dy = -z[1]
-        val dz = -z[2]
-        val denom = dx * nx + dz * nz
-        if (abs(denom) < 0.02f) return pendingHeight
-        val t = ((a[0] - camPose.tx()) * nx + (a[2] - camPose.tz()) * nz) / denom
-        if (t <= 0f || t > 15f) return pendingHeight
-        val y = camPose.ty() + dy * t
-        return (y - fy).coerceIn(0.01f, 3.2f)
+        val p = rayPlane(camPose, floatArrayOf(a[0], a[1], a[2], nx, 0f, nz)) ?: return pendingHeight
+        return (p[1] - fy).coerceIn(0.01f, 3.2f)
     }
 
     private fun measureTarget(frame: Frame, camPose: Pose): FloatArray? {
@@ -543,15 +818,15 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     private fun addPoint(s: Session, p: FloatArray, current: List<FloatArray>) {
         if (mode == MODE_ROOM && current.size >= 3 && hypot(p[0] - current[0][0], p[2] - current[0][2]) < 0.01f) {
             runOnUiThread {
-                Toast.makeText(this, "Pièce fermée ✓  Scanne maintenant les meubles", Toast.LENGTH_SHORT).show()
-                toFurniturePhase()
+                Toast.makeText(this, "Pièce fermée ✓  Passe à l'étape 2 : meubles, prises, fenêtres…", Toast.LENGTH_SHORT).show()
+                toDetailsPhase()
             }
             return
         }
         anchors.add(s.createAnchor(Pose.makeTranslation(p[0], p[1], p[2])))
     }
 
-    // ------------------------------------------------------------------ géométrie des meubles
+    // ------------------------------------------------------------------ géométrie
 
     /** [largeur, profondeur, nx, nz] : n = vecteur unitaire de l'avant (A,B) vers l'arrière (C). */
     private fun footprint(a: FloatArray, b: FloatArray, c: FloatArray): FloatArray {
@@ -600,6 +875,33 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         return out.toFloatArray()
     }
 
+    /** Rectangle vertical sur un mur, défini par deux coins opposés : 4 sommets. */
+    private fun wallRect(p1: FloatArray, p2: FloatArray, nx: Float, nz: Float): Array<FloatArray> {
+        val ux = -nz
+        val uz = nx
+        val s1 = p1[0] * ux + p1[2] * uz
+        val s2 = p2[0] * ux + p2[2] * uz
+        val bx = p1[0] - ux * s1
+        val bz = p1[2] - uz * s1
+        val off = 0.004f
+        fun pt(s: Float, y: Float) = floatArrayOf(bx + ux * s + nx * off, y, bz + uz * s + nz * off)
+        val y1 = min(p1[1], p2[1])
+        val y2 = max(p1[1], p2[1])
+        return arrayOf(pt(s1, y1), pt(s2, y1), pt(s2, y2), pt(s1, y2))
+    }
+
+    private fun quadTriangles(q: Array<FloatArray>): FloatArray {
+        val out = ArrayList<Float>()
+        for (i in intArrayOf(0, 1, 2, 0, 2, 3)) { out.add(q[i][0]); out.add(q[i][1]); out.add(q[i][2]) }
+        return out.toFloatArray()
+    }
+
+    private fun quadEdges(q: Array<FloatArray>): FloatArray {
+        val out = ArrayList<Float>()
+        for (i in 0..3) { for (v in q[i]) out.add(v); for (v in q[(i + 1) % 4]) out.add(v) }
+        return out.toFloatArray()
+    }
+
     /** Devine le type de meuble à partir de ses dimensions (en mètres). */
     private fun guessType(w: Float, d: Float, h: Float): String {
         val long = max(w, d)
@@ -625,8 +927,9 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         }
     }
 
-    /** Couleur moyenne de l'image caméra autour d'un point 3D (petite zone de 13×13 pixels). */
-    private fun sampleColor(frame: Frame, world: FloatArray): Int? {
+    // ------------------------------------------------------------------ image caméra
+
+    private fun projectToImage(frame: Frame, world: FloatArray): IntArray? {
         val clip = FloatArray(4)
         Matrix.multiplyMV(clip, 0, vp, 0, floatArrayOf(world[0], world[1], world[2], 1f), 0)
         if (clip[3] <= 0f) return null
@@ -636,8 +939,12 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         val inBuf = GlUtil.floatBuffer(floatArrayOf((nx + 1f) / 2f * vw, (1f - ny) / 2f * vh))
         val outBuf = GlUtil.floatBuffer(2)
         frame.transformCoordinates2d(Coordinates2d.VIEW, inBuf, Coordinates2d.IMAGE_PIXELS, outBuf)
-        val ix = outBuf.get(0).toInt()
-        val iy = outBuf.get(1).toInt()
+        return intArrayOf(outBuf.get(0).toInt(), outBuf.get(1).toInt())
+    }
+
+    /** Couleur moyenne de l'image caméra autour d'un point 3D (petite zone de 13×13 pixels). */
+    private fun sampleColor(frame: Frame, world: FloatArray): Int? {
+        val ip = projectToImage(frame, world) ?: return null
         val img = try { frame.acquireCameraImage() } catch (e: Exception) { return null }
         try {
             val w = img.width
@@ -651,8 +958,8 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             var n = 0
             for (oy in -6..6 step 2) {
                 for (ox in -6..6 step 2) {
-                    val x = (ix + ox).coerceIn(0, w - 1)
-                    val y = (iy + oy).coerceIn(0, h - 1)
+                    val x = (ip[0] + ox).coerceIn(0, w - 1)
+                    val y = (ip[1] + oy).coerceIn(0, h - 1)
                     val yy = yP.buffer.get(y * yP.rowStride + x * yP.pixelStride).toInt() and 0xFF
                     val u = (uP.buffer.get((y / 2) * uP.rowStride + (x / 2) * uP.pixelStride).toInt() and 0xFF) - 128
                     val v = (vP.buffer.get((y / 2) * vP.rowStride + (x / 2) * vP.pixelStride).toInt() and 0xFF) - 128
@@ -671,48 +978,106 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         }
     }
 
+    /** Photo de l'image caméra, enregistrée dans les fichiers de l'appli. Renvoie le nom du fichier. */
+    private fun capturePhoto(frame: Frame): String? {
+        val img = try { frame.acquireCameraImage() } catch (e: Exception) { return null }
+        return try {
+            val jpeg = toJpeg(img)
+            var bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
+            if (displayRotation() == Surface.ROTATION_180) {
+                val m = android.graphics.Matrix()
+                m.postRotate(180f)
+                bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            }
+            val dir = File(filesDir, "photos").apply { mkdirs() }
+            val name = UUID.randomUUID().toString() + ".jpg"
+            File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+            name
+        } catch (e: Exception) {
+            Log.e(TAG, "Photo", e)
+            null
+        } finally {
+            img.close()
+        }
+    }
+
+    /** YUV_420_888 → JPEG (via NV21). */
+    private fun toJpeg(img: Image): ByteArray {
+        val w = img.width
+        val h = img.height
+        val nv21 = ByteArray(w * h * 3 / 2)
+        val yP = img.planes[0]
+        val yb = yP.buffer
+        var pos = 0
+        for (row in 0 until h) {
+            for (col in 0 until w) {
+                nv21[pos++] = yb.get(row * yP.rowStride + col * yP.pixelStride)
+            }
+        }
+        val uP = img.planes[1]
+        val vP = img.planes[2]
+        for (row in 0 until h / 2) {
+            for (col in 0 until w / 2) {
+                nv21[pos++] = vP.buffer.get(row * vP.rowStride + col * vP.pixelStride)
+                nv21[pos++] = uP.buffer.get(row * uP.rowStride + col * uP.pixelStride)
+            }
+        }
+        val out = ByteArrayOutputStream()
+        YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), 85, out)
+        return out.toByteArray()
+    }
+
     // ------------------------------------------------------------------ dessin
 
     private fun drawOverlay(pts: List<FloatArray>, tgt: FloatArray?, camPos: FloatArray) {
         val accent = Palette.ACCENT
         val yellow = Color.rgb(255, 210, 60)
-        val walls = mode == MODE_ROOM && pts.size >= 2
-        if (walls) {
+        val details = phase == Phase.DETAILS
+        if (mode == MODE_ROOM && pts.size >= 2) {
             val quads = ArrayList<Float>()
             val n = pts.size
-            val closed = phase == Phase.FURNITURE && n >= 3
+            val closed = details && n >= 3
             val count = if (closed) n else n - 1
+            val wallH = if (details) ceilingHeight() else PREVIEW_WALL_H
             for (i in 0 until count) {
                 val a = pts[i]
                 val b = pts[(i + 1) % n]
                 val y0 = a[1]
-                val y1 = a[1] + PREVIEW_WALL_H
+                val y1 = a[1] + wallH
                 val q = floatArrayOf(
                     a[0], y0, a[2], b[0], y0, b[2], b[0], y1, b[2],
                     a[0], y0, a[2], b[0], y1, b[2], a[0], y1, a[2]
                 )
                 for (v in q) quads.add(v)
             }
-            overlay.triangles(vp, quads.toFloatArray(), Color.WHITE, if (phase == Phase.FURNITURE) 0.08f else 0.16f)
+            overlay.triangles(vp, quads.toFloatArray(), Color.WHITE, if (details) 0.07f else 0.16f)
         }
         if (mode == MODE_ROOM && pts.size >= 3) {
             val poly = pts.map { Vec2(it[0], it[2]) }
             val idx = Geo.triangulate(poly)
             val tris = ArrayList<Float>()
             for (i in idx) { tris.add(pts[i][0]); tris.add(pts[i][1] + 0.004f); tris.add(pts[i][2]) }
-            overlay.triangles(vp, tris.toFloatArray(), accent, if (phase == Phase.FURNITURE) 0.12f else 0.28f)
+            overlay.triangles(vp, tris.toFloatArray(), accent, if (details) 0.1f else 0.28f)
         }
         val segs = ArrayList<Float>()
         for (i in 0 until pts.size - 1) {
             for (v in pts[i]) segs.add(v)
             for (v in pts[i + 1]) segs.add(v)
         }
-        if (mode == MODE_ROOM && phase == Phase.FURNITURE && pts.size >= 3) {
+        if (mode == MODE_ROOM && details && pts.size >= 3) {
             for (v in pts.last()) segs.add(v)
             for (v in pts[0]) segs.add(v)
+            // contour au plafond
+            val ch = ceilingHeight()
+            for (i in pts.indices) {
+                val a = pts[i]
+                val b = pts[(i + 1) % pts.size]
+                segs.add(a[0]); segs.add(a[1] + ch); segs.add(a[2])
+                segs.add(b[0]); segs.add(b[1] + ch); segs.add(b[2])
+            }
         }
         if (segs.isNotEmpty()) overlay.segments(vp, segs.toFloatArray(), camPos, 0.012f, Color.WHITE)
-        if (phase == Phase.WALLS || mode == MODE_MEASURE) {
+        if (!details || mode == MODE_MEASURE) {
             if (tgt != null && pts.isNotEmpty()) {
                 val last = pts.last()
                 overlay.segments(vp, floatArrayOf(last[0], last[1], last[2], tgt[0], tgt[1], tgt[2]), camPos, 0.008f, yellow)
@@ -724,7 +1089,23 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                 overlay.points(vp, flat, accent, 22f)
             }
         }
-        if (mode == MODE_ROOM && phase == Phase.FURNITURE) drawFurniture(pts, tgt, camPos)
+        if (mode == MODE_ROOM && details) {
+            drawFurniture(pts, tgt, camPos)
+            drawFixtures(pts, tgt, camPos)
+            drawOpenings(tgt, camPos)
+            if (sub == Sub.CEILING && tgt != null && pts.size >= 3) {
+                val fy = floorLevel(pts)
+                if (fy != null) {
+                    val s2 = ArrayList<Float>()
+                    for (i in pts.indices) {
+                        val a = pts[i]
+                        val b = pts[(i + 1) % pts.size]
+                        s2.add(a[0]); s2.add(tgt[1]); s2.add(a[2]); s2.add(b[0]); s2.add(tgt[1]); s2.add(b[2])
+                    }
+                    overlay.segments(vp, s2.toFloatArray(), camPos, 0.01f, yellow)
+                }
+            }
+        }
         if (tgt != null) overlay.points(vp, tgt, yellow, 26f)
         overlay.end()
     }
@@ -741,6 +1122,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             overlay.triangles(vp, boxTriangles(k), col, 0.45f)
             overlay.segments(vp, boxEdges(k), camPos, 0.008f, Color.WHITE)
         }
+        if (sub != Sub.FURNITURE) return
         val fp = ArrayList(furnPts)
         if (fp.isEmpty()) return
         val flat = FloatArray(fp.size * 3)
@@ -764,6 +1146,88 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         overlay.points(vp, flat, Color.WHITE, 30f)
         overlay.points(vp, flat, yellow, 20f)
     }
+
+    private fun drawFixtures(corners: List<FloatArray>, tgt: FloatArray?, camPos: FloatArray) {
+        val orange = Palette.FIXTURE
+        val yellow = Color.rgb(255, 210, 60)
+        val fy = floorLevel(corners)
+        val dots = ArrayList<Float>()
+        for (f in scannedFx) {
+            val t = FixtureCatalog.byId(f.type)
+            when (t.capture) {
+                Capture.POINT -> for (v in f.pts[0]) dots.add(v)
+                Capture.RECT -> {
+                    if (f.kind == KIND_WALL && f.pts.size >= 2) {
+                        val q = wallRect(f.pts[0], f.pts[1], f.nx, f.nz)
+                        overlay.triangles(vp, quadTriangles(q), orange, 0.4f)
+                        overlay.segments(vp, quadEdges(q), camPos, 0.006f, Color.WHITE)
+                    } else for (p in f.pts) for (v in p) dots.add(v)
+                }
+                Capture.FOOTPRINT -> if (fy != null && f.pts.size >= 3) {
+                    val k = boxCorners(f.pts[0], f.pts[1], f.pts[2], fy, ceilingHeight())
+                    overlay.triangles(vp, boxTriangles(k), orange, 0.3f)
+                    overlay.segments(vp, boxEdges(k), camPos, 0.006f, Color.WHITE)
+                }
+                Capture.LINE -> if (f.pts.size >= 2) {
+                    overlay.segments(vp, floatArrayOf(f.pts[0][0], f.pts[0][1], f.pts[0][2], f.pts[1][0], f.pts[1][1], f.pts[1][2]), camPos, 0.06f, orange)
+                }
+            }
+        }
+        if (dots.isNotEmpty()) {
+            val arr = dots.toFloatArray()
+            overlay.points(vp, arr, Color.WHITE, 30f)
+            overlay.points(vp, arr, orange, 20f)
+        }
+        if (sub != Sub.ELEMENT) return
+        val ep = ArrayList(elemPts)
+        if (ep.isEmpty()) return
+        val t = FixtureCatalog.byId(elemType)
+        val first = elemFirst
+        if (tgt != null) {
+            when (t.capture) {
+                Capture.RECT -> if (first != null && first.kind == KIND_WALL) {
+                    val q = wallRect(ep[0], tgt, first.nx, first.nz)
+                    overlay.triangles(vp, quadTriangles(q), yellow, 0.3f)
+                    overlay.segments(vp, quadEdges(q), camPos, 0.006f, yellow)
+                }
+                Capture.LINE -> overlay.segments(vp, floatArrayOf(ep[0][0], ep[0][1], ep[0][2], tgt[0], tgt[1], tgt[2]), camPos, 0.04f, yellow)
+                Capture.FOOTPRINT -> if (fy != null) {
+                    if (ep.size == 1) overlay.segments(vp, floatArrayOf(ep[0][0], fy, ep[0][2], tgt[0], fy, tgt[2]), camPos, 0.01f, yellow)
+                    else {
+                        val k = boxCorners(ep[0], ep[1], tgt, fy, ceilingHeight())
+                        overlay.triangles(vp, boxTriangles(k), yellow, 0.25f)
+                    }
+                }
+                else -> {}
+            }
+        }
+        val flat = FloatArray(ep.size * 3)
+        ep.forEachIndexed { i, p -> flat[i * 3] = p[0]; flat[i * 3 + 1] = p[1]; flat[i * 3 + 2] = p[2] }
+        overlay.points(vp, flat, Color.WHITE, 28f)
+        overlay.points(vp, flat, yellow, 18f)
+    }
+
+    private fun drawOpenings(tgt: FloatArray?, camPos: FloatArray) {
+        val blue = Color.rgb(90, 170, 230)
+        val yellow = Color.rgb(255, 210, 60)
+        for (o in scannedOpenings) {
+            val q = wallRect(o.p1, o.p2, o.nx, o.nz)
+            overlay.triangles(vp, quadTriangles(q), blue, 0.4f)
+            overlay.segments(vp, quadEdges(q), camPos, 0.008f, Color.WHITE)
+        }
+        if (sub != Sub.OPENING) return
+        val first = openFirst
+        if (openPts.isNotEmpty() && first != null) {
+            if (tgt != null) {
+                val q = wallRect(openPts[0], tgt, first.nx, first.nz)
+                overlay.triangles(vp, quadTriangles(q), yellow, 0.3f)
+                overlay.segments(vp, quadEdges(q), camPos, 0.008f, yellow)
+            }
+            overlay.points(vp, openPts[0], yellow, 24f)
+        }
+    }
+
+    // ------------------------------------------------------------------ textes
 
     private fun fmt(m: Float) = String.format(Locale.FRANCE, "%.0f cm", m * 100f)
 
@@ -792,29 +1256,68 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                 val last = pts.last()
                 info.append("   ·   Mur en cours : ${fmt(hypot(tgt[0] - last[0], tgt[2] - last[2]))}")
             }
-            if (pts.isEmpty()) info.append("Tu peux aussi passer directement aux meubles.")
+            if (pts.isEmpty()) info.append("Tu peux aussi passer directement à l'étape 2.")
         } else if (mode == MODE_ROOM) {
-            val fp = furnPtsSnapshot
+            val fp = pendingPts
+            val fy = floorLevel(pts)
             status = when {
-                floorLevel(pts) == null -> "2/2 · Vise le sol et balaye doucement : recherche du sol…"
-                awaiting != null -> "2/2 · Choisis le type de meuble"
-                fp.isEmpty() -> "2/2 · Meuble : vise au sol le coin AVANT GAUCHE, puis « + Point »"
-                fp.size == 1 -> "2/2 · Vise au sol le coin AVANT DROIT"
-                fp.size == 2 -> "2/2 · Vise au sol un coin ARRIÈRE (pour la profondeur)"
-                else -> "2/2 · Vise le DESSUS du meuble (bord avant), puis « + Point »"
+                fy == null -> "2/2 · Vise le sol et balaye doucement : recherche du sol…"
+                sub == Sub.FURNITURE -> when {
+                    awaiting != null -> "2/2 · Choisis le type de meuble"
+                    fp.isEmpty() -> "2/2 · Meuble : vise au sol le coin AVANT GAUCHE, puis « + Point »"
+                    fp.size == 1 -> "2/2 · Vise au sol le coin AVANT DROIT"
+                    fp.size == 2 -> "2/2 · Vise au sol un coin ARRIÈRE (pour la profondeur)"
+                    else -> "2/2 · Vise le DESSUS du meuble (bord avant), puis « + Point »"
+                }
+                sub == Sub.ELEMENT -> {
+                    val t = FixtureCatalog.byId(elemType)
+                    when (t.capture) {
+                        Capture.POINT -> "2/2 · ${t.emoji} Vise le centre de l'élément (${t.label.lowercase(Locale.FRANCE)}), puis « + Point »"
+                        Capture.RECT -> if (fp.isEmpty()) "2/2 · ${t.emoji} Vise le coin EN BAS À GAUCHE, puis « + Point »" else "2/2 · ${t.emoji} Vise le coin EN HAUT À DROITE"
+                        Capture.FOOTPRINT -> when (fp.size) {
+                            0 -> "2/2 · ${t.emoji} Vise au sol un premier coin"
+                            1 -> "2/2 · ${t.emoji} Vise au sol le coin voisin"
+                            else -> "2/2 · ${t.emoji} Vise au sol le coin opposé (profondeur)"
+                        }
+                        Capture.LINE -> if (fp.isEmpty()) "2/2 · ${t.emoji} Vise au plafond une extrémité de la poutre" else "2/2 · ${t.emoji} Vise l'autre extrémité"
+                    }
+                }
+                sub == Sub.OPENING -> if (fp.isEmpty()) "2/2 · 🚪 Vise le coin EN BAS À GAUCHE de la porte ou fenêtre" else "2/2 · 🚪 Vise le coin EN HAUT À DROITE"
+                else -> "2/2 · 📏 Vise la jonction entre le mur et le plafond, puis « + Point »"
             }
-            info.append("Meubles scannés : ${scanned.size}")
-            if (fp.size == 1 && tgt != null) info.append("   ·   Largeur : ${fmt(hypot(tgt[0] - fp[0][0], tgt[2] - fp[0][2]))}")
-            if (fp.size == 2) {
-                val w = hypot(fp[1][0] - fp[0][0], fp[1][2] - fp[0][2])
-                info.append("   ·   Largeur : ${fmt(w)}")
-                if (tgt != null) info.append("   ·   Profondeur : ${fmt(footprint(fp[0], fp[1], tgt)[1])}")
+            when (sub) {
+                Sub.FURNITURE -> {
+                    info.append("Meubles scannés : ${scanned.size}")
+                    if (fp.size == 1 && tgt != null) info.append("   ·   Largeur : ${fmt(hypot(tgt[0] - fp[0][0], tgt[2] - fp[0][2]))}")
+                    if (fp.size == 2) {
+                        info.append("   ·   Largeur : ${fmt(hypot(fp[1][0] - fp[0][0], fp[1][2] - fp[0][2]))}")
+                        if (tgt != null) info.append("   ·   Profondeur : ${fmt(footprint(fp[0], fp[1], tgt)[1])}")
+                    }
+                    if (fp.size == 3) {
+                        val g = footprint(fp[0], fp[1], fp[2])
+                        info.append("   ·   ${fmt(g[0])} × ${fmt(g[1])}   ·   Hauteur : ${fmt(pendingHeight)}")
+                    }
+                    if (fp.isEmpty() && scanned.isEmpty()) info.append("\nCommence par le côté où l'on s'assoit ou qui s'ouvre (l'avant du meuble).")
+                }
+                Sub.ELEMENT -> {
+                    info.append("Éléments scannés : ${scannedFx.size}")
+                    if (tgt != null && fy != null) info.append("   ·   Hauteur visée : ${fmt(tgt[1] - fy)}")
+                    if (fp.size == 1 && tgt != null) info.append("   ·   Largeur : ${fmt(hypot(tgt[0] - fp[0][0], tgt[2] - fp[0][2]))}")
+                    info.append("\nUne photo est prise à chaque élément.")
+                }
+                Sub.OPENING -> {
+                    info.append("Ouvertures scannées : ${scannedOpenings.size}")
+                    if (fp.size == 1 && tgt != null && fy != null) {
+                        val w = hypot(tgt[0] - fp[0][0], tgt[2] - fp[0][2])
+                        info.append("   ·   ${fmt(w)} × ${fmt(abs(tgt[1] - fp[0][1]))}   ·   Allège : ${fmt(min(tgt[1], fp[0][1]) - fy)}")
+                    }
+                }
+                Sub.CEILING -> {
+                    val m = measuredCeiling
+                    info.append(if (m != null) "Hauteur mesurée : ${fmt(m)}" else "Pas encore mesurée (250 cm par défaut)")
+                    if (tgt != null && fy != null) info.append("   ·   Visée : ${fmt(tgt[1] - fy)}")
+                }
             }
-            if (fp.size == 3) {
-                val g = footprint(fp[0], fp[1], fp[2])
-                info.append("   ·   ${fmt(g[0])} × ${fmt(g[1])}   ·   Hauteur : ${fmt(pendingHeight)}")
-            }
-            if (fp.isEmpty() && scanned.isEmpty()) info.append("\nCommence par le côté où l'on s'assoit ou qui s'ouvre (l'avant du meuble).")
         } else {
             status = if (tgt == null) "Vise une surface (sol, mur, meuble)…" else "Vise un point puis « + Point »"
             var total = 0f
@@ -866,21 +1369,32 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         if (awaiting != null) return
         val pts = points
         val items = ArrayList(scanned)
+        val fixtures = ArrayList(scannedFx)
+        val openings = ArrayList(scannedOpenings)
         val hasRoom = pts.size >= 3
-        if (!hasRoom && items.isEmpty()) {
-            Toast.makeText(this, "Place au moins 3 coins ou scanne un meuble", Toast.LENGTH_SHORT).show()
+        if (!hasRoom && items.isEmpty() && fixtures.isEmpty()) {
+            Toast.makeText(this, "Place au moins 3 coins, ou scanne un meuble ou un élément", Toast.LENGTH_SHORT).show()
             return
         }
-        // Repère du plan : 1er coin de la pièce et 1er mur selon l'axe x (ou 1er meuble à défaut)
+        val fy = floorLevel(pts) ?: (fixtures.firstOrNull()?.pts?.firstOrNull()?.get(1) ?: 0f)
+
+        // Repère du plan : 1er coin de la pièce, 1er mur selon l'axe x (à défaut, 1er objet scanné)
         val ox: Float
         val oz: Float
         val a0: Float
-        if (hasRoom) {
-            ox = pts[0][0]; oz = pts[0][2]
-            a0 = atan2(pts[1][2] - pts[0][2], pts[1][0] - pts[0][0])
-        } else {
-            ox = items[0].a[0]; oz = items[0].a[2]
-            a0 = atan2(items[0].b[2] - items[0].a[2], items[0].b[0] - items[0].a[0])
+        when {
+            hasRoom -> {
+                ox = pts[0][0]; oz = pts[0][2]
+                a0 = atan2(pts[1][2] - pts[0][2], pts[1][0] - pts[0][0])
+            }
+            items.isNotEmpty() -> {
+                ox = items[0].a[0]; oz = items[0].a[2]
+                a0 = atan2(items[0].b[2] - items[0].a[2], items[0].b[0] - items[0].a[0])
+            }
+            else -> {
+                ox = fixtures[0].pts[0][0]; oz = fixtures[0].pts[0][2]
+                a0 = 0f
+            }
         }
         val c = cos(-a0)
         val s = sin(-a0)
@@ -888,6 +1402,11 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             val dx = x - ox
             val dz = z - oz
             return Vec2(dx * c - dz * s, dx * s + dz * c)
+        }
+        fun dirToPlan(x: Float, z: Float): Vec2 = Vec2(x * c - z * s, x * s + z * c)
+        fun rotFacing(nx: Float, nz: Float): Float {
+            val n = dirToPlan(nx, nz)
+            return Geo.deg(atan2(-n.x, n.y))
         }
 
         val corners = FloatArray(if (hasRoom) pts.size * 2 else 0)
@@ -900,6 +1419,8 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                 plan.add(p)
             }
         }
+
+        // Meubles
         val geom = FloatArray(items.size * 6)
         val typeArr = Array(items.size) { items[it].type }
         val colorArr = IntArray(items.size) { items[it].color }
@@ -915,13 +1436,114 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             val n = perp.normalized()
             val center = (a + b) * 0.5f + n * (d / 2f)
             val front = Vec2(-n.x, -n.y)
-            val rot = Geo.deg(atan2(-front.x, front.y))
             geom[i * 6] = center.x
             geom[i * 6 + 1] = center.y
-            geom[i * 6 + 2] = rot
+            geom[i * 6 + 2] = Geo.deg(atan2(-front.x, front.y))
             geom[i * 6 + 3] = w.coerceAtLeast(0.05f)
             geom[i * 6 + 4] = d
             geom[i * 6 + 5] = item.h
+        }
+
+        // Éléments : [x, y, z, w, h, d, rotation, fixation]
+        val ceil = ceilingHeight()
+        val fxGeom = FloatArray(fixtures.size * 8)
+        val fxTypes = Array(fixtures.size) { fixtures[it].type }
+        val fxPhotos = Array(fixtures.size) { fixtures[it].photo ?: "" }
+        fixtures.forEachIndexed { i, f ->
+            val t = FixtureCatalog.byId(f.type)
+            var x = 0f
+            var y = 0f
+            var z = 0f
+            var w = t.w
+            var h = t.h
+            var d = t.d
+            var rot = 0f
+            var mount = when (f.kind) {
+                KIND_CEILING -> Mount.CEILING
+                else -> Mount.WALL
+            }
+            when (t.capture) {
+                Capture.POINT -> {
+                    val p = toPlan(f.pts[0][0], f.pts[0][2])
+                    x = p.x; y = p.y
+                    z = if (mount == Mount.CEILING) ceil - h / 2f else if (f.kind == KIND_FLOOR) h / 2f else f.pts[0][1] - fy
+                    if (f.kind == KIND_WALL) rot = rotFacing(f.nx, f.nz)
+                }
+                Capture.RECT -> {
+                    val p1 = f.pts[0]
+                    val p2 = f.pts[1]
+                    if (f.kind == KIND_WALL) {
+                        val ux = -f.nz
+                        val uz = f.nx
+                        val s1 = p1[0] * ux + p1[2] * uz
+                        val s2 = p2[0] * ux + p2[2] * uz
+                        val mid = toPlan(p1[0] + ux * (s2 - s1) / 2f, p1[2] + uz * (s2 - s1) / 2f)
+                        x = mid.x; y = mid.y
+                        w = abs(s2 - s1).coerceAtLeast(0.03f)
+                        h = abs(p2[1] - p1[1]).coerceAtLeast(if (f.type == "etagere_murale") 0.03f else 0.05f)
+                        if (f.type == "etagere_murale") h = 0.03f
+                        z = (p1[1] + p2[1]) / 2f - fy
+                        rot = rotFacing(f.nx, f.nz)
+                    } else {
+                        val m = toPlan((p1[0] + p2[0]) / 2f, (p1[2] + p2[2]) / 2f)
+                        x = m.x; y = m.y
+                        w = hypot(p2[0] - p1[0], p2[2] - p1[2]).coerceAtLeast(0.05f)
+                        z = if (mount == Mount.CEILING) ceil - h / 2f else t.z
+                    }
+                }
+                Capture.FOOTPRINT -> {
+                    val a = toPlan(f.pts[0][0], f.pts[0][2])
+                    val b = toPlan(f.pts[1][0], f.pts[1][2])
+                    val cc = toPlan(f.pts[2][0], f.pts[2][2])
+                    val u = (b - a).normalized()
+                    val v = cc - a
+                    val perp = v - u * v.dot(u)
+                    d = perp.length().coerceAtLeast(0.05f)
+                    val n = perp.normalized()
+                    val center = (a + b) * 0.5f + n * (d / 2f)
+                    x = center.x; y = center.y
+                    w = a.dist(b).coerceAtLeast(0.05f)
+                    h = ceil
+                    z = ceil / 2f
+                    rot = Geo.deg(atan2(-n.x, n.y))
+                    mount = Mount.FLOOR
+                }
+                Capture.LINE -> {
+                    val a = toPlan(f.pts[0][0], f.pts[0][2])
+                    val b = toPlan(f.pts[1][0], f.pts[1][2])
+                    val m = (a + b) * 0.5f
+                    x = m.x; y = m.y
+                    w = a.dist(b).coerceAtLeast(0.1f)
+                    z = ceil - h / 2f
+                    rot = Geo.deg(atan2(b.y - a.y, b.x - a.x))
+                    mount = Mount.CEILING
+                }
+            }
+            val o = i * 8
+            fxGeom[o] = x; fxGeom[o + 1] = y; fxGeom[o + 2] = z
+            fxGeom[o + 3] = w; fxGeom[o + 4] = h; fxGeom[o + 5] = d
+            fxGeom[o + 6] = rot; fxGeom[o + 7] = mount.ordinal.toFloat()
+        }
+
+        // Ouvertures : [cx, cy, largeur, hauteur, allège, type]
+        val opGeom = FloatArray(if (hasRoom) openings.size * 6 else 0)
+        if (hasRoom) {
+            openings.forEachIndexed { i, o ->
+                val ux = -o.nz
+                val uz = o.nx
+                val s1 = o.p1[0] * ux + o.p1[2] * uz
+                val s2 = o.p2[0] * ux + o.p2[2] * uz
+                val mid = toPlan(o.p1[0] + ux * (s2 - s1) / 2f, o.p1[2] + uz * (s2 - s1) / 2f)
+                val bottom = min(o.p1[1], o.p2[1]) - fy
+                val top = max(o.p1[1], o.p2[1]) - fy
+                val isWindow = bottom > 0.15f
+                opGeom[i * 6] = mid.x
+                opGeom[i * 6 + 1] = mid.y
+                opGeom[i * 6 + 2] = abs(s2 - s1).coerceAtLeast(0.3f)
+                opGeom[i * 6 + 3] = (top - max(bottom, 0f)).coerceAtLeast(0.3f)
+                opGeom[i * 6 + 4] = if (isWindow) bottom else 0f
+                opGeom[i * 6 + 5] = if (isWindow) 1f else 0f
+            }
         }
 
         fun done(height: Float) {
@@ -933,6 +1555,10 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                     .putExtra(RES_FURN, geom)
                     .putExtra(RES_FURN_TYPES, typeArr)
                     .putExtra(RES_FURN_COLORS, colorArr)
+                    .putExtra(RES_FIX, fxGeom)
+                    .putExtra(RES_FIX_TYPES, fxTypes)
+                    .putExtra(RES_FIX_PHOTOS, fxPhotos)
+                    .putExtra(RES_OPENINGS, opGeom)
             )
             finish()
         }
@@ -944,14 +1570,16 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         val area = abs(Geo.polygonArea(plan))
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText("250")
+            setText((ceil * 100f).roundToInt().toString())
             setSelectAllOnFocus(true)
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(Ui.dp(this@ScanActivity, 22), Ui.dp(this@ScanActivity, 8), Ui.dp(this@ScanActivity, 22), 0)
             addView(TextView(this@ScanActivity).apply {
-                text = "${pts.size} murs · surface ≈ ${Geo.area(area)} · ${items.size} meuble(s)\n\nHauteur sous plafond (cm) :"
+                text = "${pts.size} murs · surface ≈ ${Geo.area(area)}\n" +
+                    "${items.size} meuble(s) · ${fixtures.size} élément(s) · ${openings.size} ouverture(s)\n\n" +
+                    "Hauteur sous plafond (cm)" + (if (measuredCeiling != null) " — mesurée :" else " :")
                 textSize = 15f
             })
             addView(input)
@@ -960,7 +1588,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             .setTitle("Créer la pièce")
             .setView(box)
             .setPositiveButton("Créer") { _, _ ->
-                val h = (input.text.toString().replace(',', '.').toFloatOrNull()?.div(100f))?.coerceIn(1.8f, 6f) ?: 2.5f
+                val h = (input.text.toString().replace(',', '.').toFloatOrNull()?.div(100f))?.coerceIn(1.8f, 6f) ?: ceil
                 done(h)
             }
             .setNegativeButton("Continuer le scan", null)

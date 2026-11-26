@@ -110,6 +110,12 @@ object Ui {
         setLineSpacing(0f, 1.15f)
     }
 
+    fun warn(ctx: Context, s: String): TextView = text(ctx, s, 13.5f, Palette.DANGER).apply {
+        background = rounded(Color.rgb(250, 232, 229), dp(ctx, 12).toFloat())
+        setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
+        setLineSpacing(0f, 1.15f)
+    }
+
     fun lp(w: Int, h: Int, weight: Float = 0f): LinearLayout.LayoutParams = LinearLayout.LayoutParams(w, h, weight)
 
     fun row(ctx: Context): LinearLayout = LinearLayout(ctx).apply {

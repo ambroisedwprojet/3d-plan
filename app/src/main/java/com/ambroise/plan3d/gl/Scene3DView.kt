@@ -60,7 +60,8 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
     fun rebuild() {
         val sel = state.selection
         val selId = if (sel is Selection.Furn) sel.id else -1L
-        renderer.scene = SceneBuilder.build(state.project, wallsCut, cam.mode == Camera3D.Mode.WALK, selId)
+        val fxSel = (sel as? Selection.FixtureSel)?.id ?: -1L
+        renderer.scene = SceneBuilder.build(state.project, wallsCut, cam.mode == Camera3D.Mode.WALK, selId, state.showFixtures, fxSel)
         requestRender()
     }
 

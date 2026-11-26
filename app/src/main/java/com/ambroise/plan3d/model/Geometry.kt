@@ -156,6 +156,32 @@ object Geo {
         return out
     }
 
+    /** Décale un polygone vers l'extérieur de [dist] (pour poser des murs autour d'une surface scannée). */
+    fun offsetPolygon(pts: List<Vec2>, dist: Float): List<Vec2> {
+        val n = pts.size
+        if (n < 3) return pts
+        val sign = if (polygonArea(pts) > 0f) 1f else -1f
+        fun outN(a: Vec2, b: Vec2): Vec2 {
+            val d = (b - a).normalized()
+            return Vec2(d.y, -d.x) * sign
+        }
+        return List(n) { i ->
+            val prev = pts[(i - 1 + n) % n]
+            val cur = pts[i]
+            val next = pts[(i + 1) % n]
+            val n1 = outN(prev, cur)
+            val n2 = outN(cur, next)
+            val bis = n1 + n2
+            val bl = bis.length()
+            if (bl < 1e-4f) cur + n1 * dist
+            else {
+                val bn = bis * (1f / bl)
+                val cosHalf = bn.dot(n1).coerceAtLeast(0.25f)
+                cur + bn * (dist / cosHalf)
+            }
+        }
+    }
+
     fun deg(r: Float): Float = Math.toDegrees(r.toDouble()).toFloat()
     fun rad(d: Float): Float = Math.toRadians(d.toDouble()).toFloat()
 

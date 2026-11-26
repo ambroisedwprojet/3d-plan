@@ -7,7 +7,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import com.ambroise.plan3d.editor.Selection
+import com.ambroise.plan3d.model.FixtureCatalog
 import com.ambroise.plan3d.model.FurnitureCatalog
+import com.ambroise.plan3d.model.Mount
 import com.ambroise.plan3d.model.Geo
 import com.ambroise.plan3d.model.OpeningType
 import com.ambroise.plan3d.model.Project
@@ -32,6 +34,8 @@ class PlanPainter(private val dp: Float) {
         var background = Palette.PLAN_BG
         var viewW = 0
         var viewH = 0
+        var showFixtures = true
+        var hidden: Set<Long> = emptySet()
     }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -47,6 +51,7 @@ class PlanPainter(private val dp: Float) {
         drawFurniture(c, p, t, o)
         drawWalls(c, p, t, o)
         drawOpenings(c, p, t, o)
+        if (o.showFixtures) drawFixtures(c, p, t, o)
         if (o.dimensions) drawDimensions(c, p, t)
     }
 
@@ -232,6 +237,61 @@ class PlanPainter(private val dp: Float) {
                 stroke.color = Palette.ACCENT
                 stroke.strokeWidth = 3f * dp
                 c.drawPath(path, stroke)
+            }
+        }
+    }
+
+    private fun drawFixtures(c: Canvas, p: Project, t: PlanTransform, o: Opts) {
+        val sel = o.selection
+        for (fx in p.fixtures) {
+            val type = FixtureCatalog.byId(fx.type)
+            val fp = if (fx.mount == Mount.WALL) {
+                val dd = maxOf(fx.d, 0.05f)
+                listOf(fx.localToPlan(-fx.w / 2f, 0f), fx.localToPlan(fx.w / 2f, 0f), fx.localToPlan(fx.w / 2f, dd), fx.localToPlan(-fx.w / 2f, dd))
+            } else fx.footprint()
+            path.reset()
+            fp.forEachIndexed { i, q -> if (i == 0) path.moveTo(t.sx(q.x), t.sy(q.y)) else path.lineTo(t.sx(q.x), t.sy(q.y)) }
+            path.close()
+            when (fx.mount) {
+                Mount.FLOOR -> {
+                    fill.color = Palette.WALL
+                    c.drawPath(path, fill)
+                }
+                Mount.CEILING -> {
+                    stroke.color = Palette.withAlpha(Palette.TEXT_SOFT, 200)
+                    stroke.strokeWidth = 1.2f * dp
+                    stroke.pathEffect = DashPathEffect(floatArrayOf(4f * dp, 3f * dp), 0f)
+                    c.drawPath(path, stroke)
+                    stroke.pathEffect = null
+                }
+                Mount.WALL -> {
+                    fill.color = Palette.mix(type.color, Palette.FIXTURE, 0.35f)
+                    c.drawPath(path, fill)
+                    stroke.color = Palette.FIXTURE
+                    stroke.strokeWidth = 1.2f * dp
+                    stroke.pathEffect = null
+                    c.drawPath(path, stroke)
+                }
+            }
+            val labelPos = if (fx.mount == Mount.WALL) fx.localToPlan(0f, maxOf(fx.d, 0.05f) + 13f * dp / t.scale) else fx.pos
+            val lx = t.sx(labelPos.x)
+            val ly = t.sy(labelPos.y)
+            val selected = sel is Selection.FixtureSel && sel.id == fx.id
+            val hidden = fx.id in o.hidden
+            fill.color = if (selected) Palette.ACCENT else if (hidden) Palette.DANGER else Color.WHITE
+            c.drawCircle(lx, ly, 10f * dp, fill)
+            stroke.color = if (hidden) Palette.DANGER else Palette.FIXTURE
+            stroke.strokeWidth = 1.5f * dp
+            c.drawCircle(lx, ly, 10f * dp, stroke)
+            text.textSize = 11f * dp
+            text.color = Palette.TEXT
+            c.drawText(type.emoji, lx, ly + 4f * dp, text)
+            if (hidden) {
+                stroke.color = Palette.DANGER
+                stroke.strokeWidth = 2f * dp
+                stroke.pathEffect = DashPathEffect(floatArrayOf(4f * dp, 3f * dp), 0f)
+                c.drawCircle(lx, ly, 16f * dp, stroke)
+                stroke.pathEffect = null
             }
         }
     }

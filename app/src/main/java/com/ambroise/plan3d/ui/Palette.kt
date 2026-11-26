@@ -23,6 +23,7 @@ object Palette {
     val DOOR = c(0xFF8A6D50)
     val ROOM_TEXT = c(0xFF5A534C)
     val DIM_TEXT = c(0xFF8A6D50)
+    val FIXTURE = c(0xFFD9822B)
 
     fun mix(a: Int, b: Int, t: Float): Int {
         val r = (Color.red(a) * (1 - t) + Color.red(b) * t).toInt()

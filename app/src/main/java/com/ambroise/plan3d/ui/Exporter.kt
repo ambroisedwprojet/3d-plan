@@ -10,6 +10,7 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
+import com.ambroise.plan3d.model.FixtureCatalog
 import com.ambroise.plan3d.model.FurnitureCatalog
 import com.ambroise.plan3d.model.Geo
 import com.ambroise.plan3d.model.Project
@@ -127,6 +128,16 @@ object Exporter {
         c.drawText("Surface totale : ${Geo.area(p.totalArea())}", x, y, body); y += 14f
         c.drawText("Hauteur sous plafond : ${Geo.length(p.wallHeight)}", x, y, body); y += 24f
 
+        if (p.fixtures.isNotEmpty()) {
+            c.drawText("ÉQUIPEMENTS", x, y, head); y += 16f
+            val counts = p.fixtures.groupingBy { it.type }.eachCount()
+            for ((type, n) in counts) {
+                c.drawText("${FixtureCatalog.byId(type).label} : $n", x, y, body)
+                y += 13f
+                if (y > 420f) break
+            }
+            y += 10f
+        }
         c.drawText("MOBILIER", x, y, head); y += 16f
         if (p.furniture.isEmpty()) { c.drawText("Aucun meuble", x, y, body); y += 14f }
         for (f in p.furniture) {

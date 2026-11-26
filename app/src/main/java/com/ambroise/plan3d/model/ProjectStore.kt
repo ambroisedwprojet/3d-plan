@@ -55,6 +55,19 @@ object ProjectJson {
             })
         }
         o.put("furniture", fs)
+        val fx = JSONArray()
+        for (f in p.fixtures) {
+            fx.put(JSONObject().apply {
+                put("id", f.id)
+                put("type", f.type)
+                put("x", f.x.toDouble()); put("y", f.y.toDouble()); put("z", f.z.toDouble())
+                put("w", f.w.toDouble()); put("h", f.h.toDouble()); put("d", f.d.toDouble())
+                put("rot", f.rotation.toDouble())
+                put("mount", f.mount.name)
+                if (f.photo != null) put("photo", f.photo)
+            })
+        }
+        o.put("fixtures", fx)
         val names = JSONObject()
         for ((k, v) in p.roomNames) names.put(k, v)
         o.put("roomNames", names)
@@ -114,6 +127,27 @@ object ProjectJson {
                     f.optInt("c1", t.color), f.optInt("c2", t.color2),
                     f.optBoolean("locked", false),
                     f.optDouble("elev", 0.0).toFloat()
+                )
+            )
+        }
+        val fx = o.optJSONArray("fixtures") ?: JSONArray()
+        for (i in 0 until fx.length()) {
+            val f = fx.getJSONObject(i)
+            val id = f.getLong("id")
+            maxId = maxOf(maxId, id)
+            val t = FixtureCatalog.byId(f.optString("type", "prise"))
+            val mount = runCatching { Mount.valueOf(f.optString("mount", t.mount.name)) }.getOrDefault(t.mount)
+            p.fixtures.add(
+                Fixture(
+                    id, f.optString("type", t.id),
+                    f.getDouble("x").toFloat(), f.getDouble("y").toFloat(),
+                    f.optDouble("z", t.z.toDouble()).toFloat(),
+                    f.optDouble("w", t.w.toDouble()).toFloat(),
+                    f.optDouble("h", t.h.toDouble()).toFloat(),
+                    f.optDouble("d", t.d.toDouble()).toFloat(),
+                    f.optDouble("rot", 0.0).toFloat(),
+                    mount,
+                    if (f.has("photo")) f.optString("photo") else null
                 )
             )
         }

@@ -1,7 +1,9 @@
 package com.ambroise.plan3d.gl
 
 import android.opengl.Matrix
+import com.ambroise.plan3d.model.FixtureCatalog
 import com.ambroise.plan3d.model.FurnitureCatalog
+import com.ambroise.plan3d.model.Mount
 import com.ambroise.plan3d.model.Geo
 import com.ambroise.plan3d.model.OpeningType
 import com.ambroise.plan3d.model.Project
@@ -36,7 +38,7 @@ object SceneBuilder {
         return m
     }
 
-    fun build(p: Project, wallsCut: Boolean, ceiling: Boolean, selectedFurniture: Long): SceneData {
+    fun build(p: Project, wallsCut: Boolean, ceiling: Boolean, selectedFurniture: Long, showFixtures: Boolean = true, selectedFixture: Long = -1L): SceneData {
         val boxes = ArrayList<Box3>()
         val meshes = ArrayList<MeshBatch>()
         val H = p.wallHeight
@@ -114,6 +116,24 @@ object SceneBuilder {
             for (part in FurnitureCatalog.parts(f)) {
                 val pos = f.localToPlan(part.cx, part.cz)
                 boxes.add(Box3(box(pos.x, f.elevation + part.cy, pos.y, f.rotation, part.sx, part.sy, part.sz), part.color, part.alpha, hl))
+            }
+        }
+
+        // Éléments techniques et muraux
+        if (showFixtures) {
+            for (fx0 in p.fixtures) {
+                val fx = fx0.copy()
+                when (fx.mount) {
+                    Mount.CEILING -> fx.z = H - fx.h / 2f
+                    Mount.FLOOR -> { fx.h = H; fx.z = H / 2f }
+                    Mount.WALL -> {}
+                }
+                if (wallsCut && fx.z - fx.h / 2f > cutH) continue
+                val hl = fx.id == selectedFixture
+                for (part in FixtureCatalog.parts(fx)) {
+                    val pos = fx.localToPlan(part.cx, part.cz)
+                    boxes.add(Box3(box(pos.x, fx.z + part.cy, pos.y, fx.rotation, part.sx, part.sy, part.sz), part.color, part.alpha, hl))
+                }
             }
         }
 

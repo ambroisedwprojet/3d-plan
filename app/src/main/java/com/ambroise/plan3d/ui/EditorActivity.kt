@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.graphics.BitmapFactory
+import android.widget.ImageView
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -23,7 +25,10 @@ import com.ambroise.plan3d.editor.Selection
 import com.ambroise.plan3d.editor.Tool
 import com.ambroise.plan3d.gl.Camera3D
 import com.ambroise.plan3d.gl.Scene3DView
+import com.ambroise.plan3d.model.Fixture
+import com.ambroise.plan3d.model.FixtureCatalog
 import com.ambroise.plan3d.model.Furniture
+import com.ambroise.plan3d.model.Mount
 import com.ambroise.plan3d.model.FurnitureCatalog
 import com.ambroise.plan3d.model.Geo
 import com.ambroise.plan3d.model.Opening
@@ -54,6 +59,8 @@ class EditorActivity : Activity() {
     private lateinit var undoBtn: Button
     private lateinit var redoBtn: Button
     private lateinit var cutBtn: Button
+    private lateinit var layerBtn: Button
+    private val panelRefresh = Runnable { if (currentFocus !is EditText) rebuildPanel() }
     private val toolButtons = LinkedHashMap<Tool, Button>()
     private val viewButtons = ArrayList<Button>()
     private val camButtons = ArrayList<Pair<Camera3D.Mode, Button>>()
@@ -112,6 +119,8 @@ class EditorActivity : Activity() {
             scene.rebuild()
             scheduleSave()
             refreshUndo()
+            handler.removeCallbacks(panelRefresh)
+            handler.postDelayed(panelRefresh, 350)
         }
         state.selectionListeners.add {
             plan.invalidate()
@@ -218,6 +227,9 @@ class EditorActivity : Activity() {
         }
         cutBtn.textSize = 13.5f
         ctrl.addView(cutBtn, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
+        layerBtn = Ui.button(this, "🔌  Réseaux", Ui.Style.CHIP_ON) { toggleFixtures() }
+        layerBtn.textSize = 13.5f
+        ctrl.addView(layerBtn, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
         val fit = Ui.button(this, "⤢  Recentrer", Ui.Style.CHIP) { scene.fitCamera() }
         fit.textSize = 13.5f
         ctrl.addView(fit, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
@@ -249,6 +261,7 @@ class EditorActivity : Activity() {
     private fun refreshCamButtons() {
         for ((m, b) in camButtons) Ui.styleButton(b, if (scene.cam.mode == m) Ui.Style.CHIP_ON else Ui.Style.CHIP)
         Ui.styleButton(cutBtn, if (scene.wallsCut) Ui.Style.CHIP_ON else Ui.Style.CHIP)
+        if (::layerBtn.isInitialized) Ui.styleButton(layerBtn, if (state.showFixtures) Ui.Style.CHIP_ON else Ui.Style.CHIP)
     }
 
     private fun applyViewMode() {
@@ -311,7 +324,15 @@ class EditorActivity : Activity() {
                 val r = state.selectedRoom()
                 if (r != null) roomPanel(r) else projectPanel()
             }
-            Selection.None -> if (state.tool == Tool.FURNITURE) catalogPanel() else projectPanel()
+            is Selection.FixtureSel -> {
+                val fx = state.project.fixture(s.id)
+                if (fx != null) fixturePanel(fx) else projectPanel()
+            }
+            Selection.None -> when (state.tool) {
+                Tool.FURNITURE -> catalogPanel()
+                Tool.FIXTURE -> fixtureCatalogPanel()
+                else -> projectPanel()
+            }
         }
     }
 
@@ -324,6 +345,7 @@ class EditorActivity : Activity() {
         Tool.FURNITURE -> "Choisis un meuble, puis touche le plan à l'endroit voulu."
         Tool.ERASER -> "Passe le S Pen sur un meuble, une ouverture ou un mur pour l'effacer. Astuce : le bouton du S Pen maintenu sert aussi de gomme."
         Tool.MEASURE -> "Trace un trait pour mesurer une distance sur le plan."
+        Tool.FIXTURE -> "Choisis un élément (prise, radiateur…), puis touche le plan près du mur : il se colle tout seul contre la face du mur."
     }
 
     private fun projectPanel() {
@@ -353,6 +375,11 @@ class EditorActivity : Activity() {
                 rebuildPanel()
             }
         )
+        addButtons(
+            Ui.button(this, if (state.showFixtures) "🔌  Calque réseaux : affiché" else "🔌  Calque réseaux : masqué", if (state.showFixtures) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                toggleFixtures()
+            }
+        )
 
         add(Ui.section(this, "Couleur des murs"))
         add(Ui.swatches(this, FurnitureCatalog.wallColors, state.project.wallColor) { c ->
@@ -368,7 +395,15 @@ class EditorActivity : Activity() {
         val p = state.project
         add(Ui.section(this, "Résumé"))
         val rooms = p.rooms()
-        add(Ui.text(this, "${rooms.size} pièce(s) · ${Geo.area(p.totalArea())}\n${p.walls.size} mur(s) · ${p.openings.size} ouverture(s) · ${p.furniture.size} meuble(s)", 14f, Palette.TEXT_SOFT), 0)
+        add(Ui.text(this, "${rooms.size} pièce(s) · ${Geo.area(p.totalArea())}\n${p.walls.size} mur(s) · ${p.openings.size} ouverture(s) · ${p.furniture.size} meuble(s) · ${p.fixtures.size} élément(s)", 14f, Palette.TEXT_SOFT), 0)
+        val hidden = state.hiddenFixtures()
+        if (hidden.isNotEmpty()) {
+            val lines = hidden.entries.take(6).joinToString("\n") { (id, f) ->
+                val fx = p.fixture(id)
+                "• ${FixtureCatalog.byId(fx?.type ?: "prise").label} derrière : ${FurnitureCatalog.byId(f.type).label}"
+            }
+            add(Ui.warn(this, "⚠  ${hidden.size} élément(s) caché(s) par des meubles\n$lines"), 10)
+        }
     }
 
     private fun catalogPanel() {
@@ -445,7 +480,105 @@ class EditorActivity : Activity() {
             edit { state.project.furniture.remove(f) }
             state.select(Selection.None)
         })
+        val covers = state.hiddenFixtures().filterValues { it.id == f.id }.keys.mapNotNull { state.project.fixture(it) }
+        if (covers.isNotEmpty()) {
+            add(Ui.warn(this, "⚠  Ce meuble cache : " + covers.joinToString(", ") { FixtureCatalog.byId(it.type).label.lowercase(Locale.FRANCE) }), 14)
+        }
         add(Ui.text(this, "Ce meuble est composé de ${FurnitureCatalog.parts(f).size} pièces 3D, recalculées à chaque changement de dimensions.", 12.5f, Palette.TEXT_SOFT), 14)
+    }
+
+    private fun toggleFixtures() {
+        state.showFixtures = !state.showFixtures
+        if (!state.showFixtures && state.selection is Selection.FixtureSel) state.select(Selection.None)
+        plan.invalidate()
+        scene.rebuild()
+        refreshCamButtons()
+        rebuildPanel()
+    }
+
+    private fun fixtureCatalogPanel() {
+        add(Ui.section(this, "🔌  Éléments"), 0)
+        add(Ui.tip(this, toolTip()), 0)
+        for (g in FixtureCatalog.groups) {
+            add(Ui.section(this, g))
+            val types = FixtureCatalog.types.filter { it.group == g }
+            var i = 0
+            while (i < types.size) {
+                val row = ArrayList<Button>()
+                for (t in types.subList(i, minOf(i + 2, types.size))) {
+                    val b = Ui.button(this, "${t.emoji}  ${t.label}", if (state.pendingFixture == t.id) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                        state.pendingFixture = t.id
+                        rebuildPanel()
+                    }
+                    b.textSize = 13f
+                    b.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    row.add(b)
+                }
+                if (row.size == 1) row.add(Ui.button(this, "", Ui.Style.CHIP) {}.apply { visibility = View.INVISIBLE })
+                addButtons(*row.toTypedArray())
+                i += 2
+            }
+        }
+        add(Ui.section(this, "Ou"))
+        addButtons(Ui.button(this, "📷  Les scanner avec la caméra", Ui.Style.PRIMARY) { startScan(ScanActivity.MODE_ROOM, furnitureOnly = true) })
+    }
+
+    private fun fixturePanel(fx: Fixture) {
+        val t = FixtureCatalog.byId(fx.type)
+        add(Ui.section(this, "${t.emoji}  ${t.label}"), 0)
+        state.hiddenBy(fx)?.let { f ->
+            add(Ui.warn(this, "⚠  Caché par : ${FurnitureCatalog.byId(f.type).label}. Déplace le meuble pour garder l'accès."), 0)
+        }
+        val photo = fx.photo
+        if (photo != null) {
+            val file = java.io.File(filesDir, "photos/$photo")
+            if (file.exists()) {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                BitmapFactory.decodeFile(file.absolutePath, opts)?.let { bmp ->
+                    val iv = ImageView(this).apply {
+                        setImageBitmap(bmp)
+                        adjustViewBounds = true
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        background = Ui.rounded(Palette.BG, dp(10).toFloat())
+                    }
+                    add(iv, 10)
+                }
+            }
+        }
+        val isBeam = fx.type == "poutre"
+        add(Ui.numberField(this, if (isBeam) "Longueur" else "Largeur", fx.w * 100f, "cm") { v -> edit { fx.w = (v / 100f).coerceIn(0.02f, 10f) } }, 0)
+        if (fx.mount != Mount.FLOOR) {
+            add(Ui.numberField(this, if (isBeam) "Retombée" else "Hauteur", fx.h * 100f, "cm") { v -> edit { fx.h = (v / 100f).coerceIn(0.005f, 4f) } }, 0)
+        }
+        add(Ui.numberField(this, if (fx.mount == Mount.WALL) "Épaisseur" else "Profondeur", fx.d * 100f, "cm") { v -> edit { fx.d = (v / 100f).coerceIn(0.005f, 3f) } }, 0)
+        if (fx.mount == Mount.WALL) {
+            add(Ui.numberField(this, "Hauteur du centre au sol", fx.z * 100f, "cm") { v -> edit { fx.z = (v / 100f).coerceIn(0f, 6f) } }, 0)
+        }
+        add(Ui.tip(this, if (fx.mount == Mount.WALL) "Glisse-le le long du mur avec l'outil Sélection : il reste collé au mur." else "Glisse-le avec l'outil Sélection pour le déplacer."), 10)
+        add(Ui.section(this, "Actions"))
+        if (fx.mount == Mount.WALL) {
+            addButtons(Ui.button(this, "🧲  Recoller au mur le plus proche") {
+                state.checkpoint()
+                if (state.snapFixtureToWall(fx, 3f)) state.changed() else Ui.toast(this, "Aucun mur à proximité")
+            })
+        }
+        addButtons(
+            Ui.button(this, "⧉  Dupliquer") {
+                state.checkpoint()
+                val c = fx.copy(state.project.newId())
+                c.photo = null
+                val shift = c.localToPlan(0.3f, 0f)
+                c.x = shift.x
+                c.y = shift.y
+                state.project.fixtures.add(c)
+                state.changed()
+                state.select(Selection.FixtureSel(c.id))
+            },
+            Ui.button(this, "🗑  Supprimer", Ui.Style.DANGER) {
+                edit { state.project.fixtures.remove(fx) }
+                state.select(Selection.None)
+            }
+        )
     }
 
     private fun wallPanel(w: Wall) {
@@ -625,6 +758,10 @@ class EditorActivity : Activity() {
         val geom = data.getFloatArrayExtra(ScanActivity.RES_FURN) ?: FloatArray(0)
         val types = data.getStringArrayExtra(ScanActivity.RES_FURN_TYPES) ?: emptyArray()
         val colors = data.getIntArrayExtra(ScanActivity.RES_FURN_COLORS) ?: IntArray(0)
+        val fxGeom = data.getFloatArrayExtra(ScanActivity.RES_FIX) ?: FloatArray(0)
+        val fxTypes = data.getStringArrayExtra(ScanActivity.RES_FIX_TYPES) ?: emptyArray()
+        val fxPhotos = data.getStringArrayExtra(ScanActivity.RES_FIX_PHOTOS) ?: emptyArray()
+        val opGeom = data.getFloatArrayExtra(ScanActivity.RES_OPENINGS) ?: FloatArray(0)
 
         val pts = ArrayList<Vec2>()
         var i = 0
@@ -634,16 +771,18 @@ class EditorActivity : Activity() {
         }
         val hasRoom = pts.size >= 3
         val count = minOf(geom.size / 6, types.size)
-        if (!hasRoom && count == 0) return
+        val fxCount = minOf(fxGeom.size / 8, fxTypes.size)
+        if (!hasRoom && count == 0 && fxCount == 0) return
 
         // Tout ce qui a été scanné garde ses positions relatives ; on choisit seulement où le poser.
         val all = ArrayList<Vec2>(pts)
         for (k in 0 until count) all.add(Vec2(geom[k * 6], geom[k * 6 + 1]))
+        for (k in 0 until fxCount) all.add(Vec2(fxGeom[k * 8], fxGeom[k * 8 + 1]))
         val minX = all.minOf { it.x }
         val minY = all.minOf { it.y }
         val shift: Vec2 = if (hasRoom) {
             val o = state.freeOrigin()
-            Vec2(o.x - minX, o.y - minY)
+            Vec2(o.x - minX + 0.12f, o.y - minY + 0.12f)
         } else {
             val room = state.project.rooms().maxByOrNull { it.area }
             if (room != null) {
@@ -657,11 +796,14 @@ class EditorActivity : Activity() {
             }
         }
 
-        val placed = pts.map { it + shift }
+        // Les coins scannés sont la face intérieure des murs : on pose les murs juste derrière.
+        val inner = pts.map { it + shift }
+        val wallLine = if (hasRoom) Geo.offsetPolygon(inner, 0.06f) else inner
+        var openingsAdded = 0
         edit {
             if (hasRoom) {
                 if (h > 0f) state.project.wallHeight = h
-                state.addPolygon(placed)
+                state.addPolygon(wallLine)
             }
             for (k in 0 until count) {
                 val t = FurnitureCatalog.byId(types[k])
@@ -676,16 +818,50 @@ class EditorActivity : Activity() {
                     )
                 )
             }
+            for (k in 0 until fxCount) {
+                val b = k * 8
+                val mount = Mount.values().getOrElse(fxGeom[b + 7].toInt()) { Mount.WALL }
+                val fx = Fixture(
+                    state.project.newId(), fxTypes[k],
+                    fxGeom[b] + shift.x, fxGeom[b + 1] + shift.y, fxGeom[b + 2],
+                    fxGeom[b + 3], fxGeom[b + 4], fxGeom[b + 5], fxGeom[b + 6], mount,
+                    fxPhotos.getOrNull(k)?.takeIf { it.isNotEmpty() }
+                )
+                if (mount == Mount.WALL) state.snapFixtureToWall(fx, if (hasRoom) 0.3f else 0.8f)
+                state.project.fixtures.add(fx)
+            }
+            if (hasRoom) {
+                var k = 0
+                while (k + 5 < opGeom.size) {
+                    val type = if (opGeom[k + 5] > 0.5f) OpeningType.WINDOW else OpeningType.DOOR
+                    val center = Vec2(opGeom[k] + shift.x, opGeom[k + 1] + shift.y)
+                    val o = state.addOpening(type, center, 0.4f)
+                    if (o != null) {
+                        val w = state.project.wall(o.wallId)
+                        if (w != null) o.t = Geo.projectT(center, w.a, w.b)
+                        o.width = opGeom[k + 2]
+                        o.height = opGeom[k + 3]
+                        o.sill = if (type == OpeningType.DOOR) 0f else opGeom[k + 4]
+                        state.clampOpening(o)
+                        openingsAdded++
+                    }
+                    k += 6
+                }
+            }
         }
+        if (fxCount > 0) state.showFixtures = true
         state.setTool(Tool.SELECT)
         plan.fitToProject()
         scene.fitCamera()
+        refreshCamButtons()
         val parts = ArrayList<String>()
-        if (hasRoom) parts.add("pièce de ${Geo.area(kotlin.math.abs(Geo.polygonArea(placed)))}")
+        if (hasRoom) parts.add("pièce de ${Geo.area(kotlin.math.abs(Geo.polygonArea(inner)))}")
+        if (openingsAdded > 0) parts.add("$openingsAdded ouverture(s)")
         if (count > 0) parts.add("$count meuble(s)")
+        if (fxCount > 0) parts.add("$fxCount élément(s)")
         Ui.toast(this, "Ajouté : " + parts.joinToString(" + "))
-        if (!hasRoom && count > 0) {
-            Ui.toast(this, "Glisse les meubles pour les placer exactement dans la pièce")
+        if (!hasRoom && (count > 0 || fxCount > 0)) {
+            Ui.toast(this, "Glisse-les pour les placer exactement dans la pièce")
         }
     }
 

@@ -15,7 +15,9 @@ import com.ambroise.plan3d.editor.EditorState
 import com.ambroise.plan3d.editor.Selection
 import com.ambroise.plan3d.editor.Snap
 import com.ambroise.plan3d.editor.Tool
+import com.ambroise.plan3d.model.Fixture
 import com.ambroise.plan3d.model.Furniture
+import com.ambroise.plan3d.model.Mount
 import com.ambroise.plan3d.model.Geo
 import com.ambroise.plan3d.model.Opening
 import com.ambroise.plan3d.model.OpeningType
@@ -67,6 +69,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
     private var dragRotate = false
     private var dragNode: Vec2? = null
     private var dragOpening: Opening? = null
+    private var dragFixture: Fixture? = null
     private var selectPanning = false
     private var checkpointed = false
 
@@ -116,6 +119,8 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
         opts.selection = state.selection
         opts.viewW = width
         opts.viewH = height
+        opts.showFixtures = state.showFixtures
+        opts.hidden = if (state.showFixtures) state.hiddenFixtures().keys else emptySet()
         painter.draw(canvas, state.project, tr, opts)
         drawOverlay(canvas)
         painter.drawScaleBar(canvas, tr, 20f * dp, height - 22f * dp)
@@ -324,6 +329,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
         dragFurn = null
         dragNode = null
         dragOpening = null
+        dragFixture = null
         selectPanning = false
         invalidate()
     }
@@ -331,7 +337,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
     /** Tap au doigt avec un outil de dessin : pose (porte, fenêtre, meuble) ou sélection. */
     private fun fingerTap(p: Vec2) {
         when (state.tool) {
-            Tool.DOOR, Tool.WINDOW, Tool.FURNITURE -> {
+            Tool.DOOR, Tool.WINDOW, Tool.FURNITURE, Tool.FIXTURE -> {
                 toolDown(p)
                 toolUp(p, true)
             }
@@ -342,7 +348,9 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
     private fun selectAt(p: Vec2) {
         val t = tol()
         val f = state.hitFurniture(p)
+        val fx = if (state.showFixtures) state.hitFixture(p, t) else null
         when {
+            fx != null -> state.select(Selection.FixtureSel(fx.id))
             f != null -> state.select(Selection.Furn(f.id))
             else -> {
                 val o = state.hitOpening(p, t)
@@ -363,7 +371,8 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
 
     private fun erase(p: Vec2) {
         val t = tol()
-        val hit = state.hitFurniture(p) != null || state.hitOpening(p, t) != null || state.hitWall(p, t) != null
+        val hit = (state.showFixtures && state.hitFixture(p, t) != null) || state.hitFurniture(p) != null ||
+            state.hitOpening(p, t) != null || state.hitWall(p, t) != null
         if (!hit) return
         ensureCheckpoint()
         if (state.eraseAt(p, t)) {
@@ -399,7 +408,17 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
         dragFurn = null
         dragNode = null
         dragOpening = null
+        dragFixture = null
         dragRotate = false
+        if (state.showFixtures) {
+            val fx = state.hitFixture(p, t)
+            if (fx != null && (state.selectedFixture()?.id == fx.id || state.hitFurniture(p) == null)) {
+                state.select(Selection.FixtureSel(fx.id))
+                dragFixture = fx
+                dragOffset = p - fx.pos
+                return
+            }
+        }
         val sel = state.selectedFurniture()
         if (sel != null && !sel.locked && painter.rotationHandle(sel).dist(p) < t * 1.6f) {
             dragFurn = sel
@@ -450,7 +469,16 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
                 val df = dragFurn
                 val dn = dragNode
                 val dop = dragOpening
+                val dfx = dragFixture
                 when {
+                    dfx != null -> {
+                        ensureCheckpoint()
+                        val c = p - dragOffset
+                        dfx.x = c.x
+                        dfx.y = c.y
+                        if (dfx.mount == Mount.WALL) state.snapFixtureToWall(dfx, 2f)
+                        state.changed()
+                    }
                     selectPanning -> {
                         tr.offX += sx - lastX
                         tr.offY += sy - lastY
@@ -529,7 +557,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
                     val r = state.hitRoom(p)
                     state.select(if (r != null) Selection.Room(r.key) else Selection.None)
                 }
-                dragFurn = null; dragNode = null; dragOpening = null; selectPanning = false; dragRotate = false
+                dragFurn = null; dragNode = null; dragOpening = null; dragFixture = null; selectPanning = false; dragRotate = false
             }
             Tool.WALL -> {
                 val a = startPt
@@ -569,6 +597,16 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
                     } else {
                         Toast.makeText(context, "Touche un mur pour poser l'ouverture", Toast.LENGTH_SHORT).show()
                     }
+                }
+            }
+            Tool.FIXTURE -> {
+                if (isTap) {
+                    state.checkpoint()
+                    val fx = state.addFixture(state.pendingFixture, p)
+                    state.showFixtures = true
+                    state.changed()
+                    state.select(Selection.FixtureSel(fx.id))
+                    state.setTool(Tool.SELECT)
                 }
             }
             Tool.FURNITURE -> {

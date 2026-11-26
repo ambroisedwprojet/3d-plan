@@ -1,9 +1,12 @@
 package com.ambroise.plan3d.editor
 
+import com.ambroise.plan3d.model.Fixture
+import com.ambroise.plan3d.model.FixtureCatalog
 import com.ambroise.plan3d.model.Furniture
 import com.ambroise.plan3d.model.FurnitureCatalog
 import com.ambroise.plan3d.model.Geo
 import com.ambroise.plan3d.model.History
+import com.ambroise.plan3d.model.Mount
 import com.ambroise.plan3d.model.Opening
 import com.ambroise.plan3d.model.OpeningType
 import com.ambroise.plan3d.model.Project
@@ -24,6 +27,7 @@ sealed class Selection {
     data class WallSel(val id: Long) : Selection()
     data class OpeningSel(val id: Long) : Selection()
     data class Room(val key: String) : Selection()
+    data class FixtureSel(val id: Long) : Selection()
 }
 
 enum class Tool(val label: String, val emoji: String) {
@@ -33,6 +37,7 @@ enum class Tool(val label: String, val emoji: String) {
     DOOR("Porte", "🚪"),
     WINDOW("Fenêtre", "🪟"),
     FURNITURE("Meuble", "🛋️"),
+    FIXTURE("Élément", "🔌"),
     ERASER("Gomme", "🧽"),
     MEASURE("Mesure", "📏")
 }
@@ -55,6 +60,8 @@ class EditorState(val project: Project) {
     var fingerDraw = false
     var snapping = true
     var pendingType = "canape"
+    var pendingFixture = "prise"
+    var showFixtures = true
 
     private val history = History()
     val changeListeners = ArrayList<() -> Unit>()
@@ -107,6 +114,7 @@ class EditorState(val project: Project) {
             is Selection.WallSel -> project.wall(s.id) != null
             is Selection.OpeningSel -> project.opening(s.id) != null
             is Selection.Room -> project.rooms().any { it.key == s.key }
+            is Selection.FixtureSel -> project.fixture(s.id) != null
             Selection.None -> true
         }
         if (!ok) select(Selection.None)
@@ -115,6 +123,7 @@ class EditorState(val project: Project) {
     fun selectedFurniture(): Furniture? = (selection as? Selection.Furn)?.let { project.furn(it.id) }
     fun selectedWall(): Wall? = (selection as? Selection.WallSel)?.let { project.wall(it.id) }
     fun selectedOpening(): Opening? = (selection as? Selection.OpeningSel)?.let { project.opening(it.id) }
+    fun selectedFixture(): Fixture? = (selection as? Selection.FixtureSel)?.let { project.fixture(it.id) }
     fun selectedRoom(): RoomDetector.Face? = (selection as? Selection.Room)?.let { s -> project.rooms().firstOrNull { it.key == s.key } }
 
     // ---------------------------------------------------------------- aimantation
@@ -365,12 +374,86 @@ class EditorState(val project: Project) {
     fun hitRoom(p: Vec2): RoomDetector.Face? =
         project.rooms().filter { Geo.pointInPolygon(p, it.points) }.minByOrNull { it.area }
 
-    /** Supprime l'élément sous le point (meuble, ouverture puis mur). */
+    /** Supprime l'élément sous le point (élément technique, meuble, ouverture puis mur). */
     fun eraseAt(p: Vec2, tol: Float): Boolean {
+        if (showFixtures) hitFixture(p, tol)?.let { f -> project.fixtures.remove(f); return true }
         hitFurniture(p)?.let { f -> project.furniture.remove(f); return true }
         hitOpening(p, tol)?.let { o -> project.openings.remove(o); return true }
         hitWall(p, tol)?.let { w -> deleteWall(w.id); return true }
         return false
+    }
+
+    // ---------------------------------------------------------------- éléments techniques
+
+    /** Pose un élément : sur le mur le plus proche (face intérieure), au plafond ou au sol. */
+    fun addFixture(typeId: String, p: Vec2): Fixture {
+        val t = FixtureCatalog.byId(typeId)
+        val z = when (t.mount) {
+            Mount.CEILING -> project.wallHeight - t.h / 2f
+            Mount.FLOOR -> project.wallHeight / 2f
+            Mount.WALL -> t.z
+        }
+        val h = if (t.mount == Mount.FLOOR) project.wallHeight else t.h
+        val f = Fixture(project.newId(), t.id, p.x, p.y, z, t.w, h, t.d, 0f, t.mount)
+        if (t.mount == Mount.WALL) snapFixtureToWall(f, 2f)
+        project.fixtures.add(f)
+        return f
+    }
+
+    /** Colle un élément mural contre la face du mur la plus proche, tourné vers la pièce. */
+    fun snapFixtureToWall(f: Fixture, maxDist: Float): Boolean {
+        var best: Wall? = null
+        var bestC: Vec2? = null
+        var bd = Float.MAX_VALUE
+        for (w in project.walls) {
+            val c = Geo.closestOnSegment(f.pos, w.a, w.b)
+            val dd = c.dist(f.pos)
+            if (dd < bd) { bd = dd; best = w; bestC = c }
+        }
+        val w = best ?: return false
+        val c = bestC ?: return false
+        if (bd > maxDist) return false
+        var n = (f.pos - c).normalized()
+        if (n.length() < 0.5f) n = w.dir.perp()
+        val pos = c + n * (w.thickness / 2f)
+        f.x = pos.x
+        f.y = pos.y
+        f.rotation = Geo.deg(atan2(-n.x, n.y))
+        return true
+    }
+
+    fun hitFixture(p: Vec2, tol: Float): Fixture? {
+        var best: Fixture? = null
+        var bd = Float.MAX_VALUE
+        for (f in project.fixtures) {
+            val inside = Geo.pointInPolygon(p, f.footprint())
+            val center = f.localToPlan(0f, if (f.mount == Mount.WALL) f.d / 2f else 0f)
+            val dd = if (inside) 0f else center.dist(p)
+            if (dd <= maxOf(tol * 1.4f, 0.08f) && dd < bd) { bd = dd; best = f }
+        }
+        return best
+    }
+
+    /** Meuble qui cache cet élément (prise, radiateur…), s'il y en a un. */
+    fun hiddenBy(fx: Fixture): Furniture? {
+        if (fx.mount != Mount.WALL || fx.type !in FixtureCatalog.mustStayFree) return null
+        val bottom = fx.z - fx.h / 2f
+        val top = fx.z + fx.h / 2f
+        for (f in project.furniture) {
+            if (f.type == "tapis") continue
+            if (bottom > f.elevation + f.h || top < f.elevation) continue
+            for (k in -2..2) {
+                val probe = fx.localToPlan(fx.w / 2f * k / 2f, 0.06f)
+                if (f.contains(probe, 0.03f)) return f
+            }
+        }
+        return null
+    }
+
+    fun hiddenFixtures(): Map<Long, Furniture> {
+        val m = HashMap<Long, Furniture>()
+        for (fx in project.fixtures) hiddenBy(fx)?.let { m[fx.id] = it }
+        return m
     }
 
     /** Point libre à droite du contenu existant, pour poser une nouvelle pièce. */

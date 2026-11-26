@@ -80,6 +80,7 @@ class Project(var id: String, var name: String) {
     val walls = ArrayList<Wall>()
     val openings = ArrayList<Opening>()
     val furniture = ArrayList<Furniture>()
+    val fixtures = ArrayList<Fixture>()
     val roomNames = HashMap<String, String>()
     var wallHeight = 2.5f
     var wallColor = 0xFFF2EEE8.toInt()
@@ -99,6 +100,7 @@ class Project(var id: String, var name: String) {
     fun wall(id: Long): Wall? = walls.firstOrNull { it.id == id }
     fun opening(id: Long): Opening? = openings.firstOrNull { it.id == id }
     fun furn(id: Long): Furniture? = furniture.firstOrNull { it.id == id }
+    fun fixture(id: Long): Fixture? = fixtures.firstOrNull { it.id == id }
 
     fun rooms(): List<RoomDetector.Face> {
         val cached = roomsCache
@@ -115,6 +117,7 @@ class Project(var id: String, var name: String) {
         val pts = ArrayList<Vec2>()
         for (w in walls) { pts.add(w.a); pts.add(w.b) }
         for (f in furniture) pts.addAll(f.corners())
+        for (f in fixtures) pts.add(f.pos)
         return Bounds.of(pts)
     }
 
@@ -125,6 +128,7 @@ class Project(var id: String, var name: String) {
         walls.clear(); walls.addAll(o.walls)
         openings.clear(); openings.addAll(o.openings)
         furniture.clear(); furniture.addAll(o.furniture)
+        fixtures.clear(); fixtures.addAll(o.fixtures)
         roomNames.clear(); roomNames.putAll(o.roomNames)
         wallHeight = o.wallHeight
         wallColor = o.wallColor
