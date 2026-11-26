@@ -45,6 +45,7 @@ class EditorActivity : Activity() {
         const val EXTRA_ID = "projectId"
         const val EXTRA_AUTO_SCAN = "autoScan"
         private const val REQ_SCAN = 21
+        private const val REQ_INSPI = 22
     }
 
     private lateinit var store: ProjectStore
@@ -175,6 +176,7 @@ class EditorActivity : Activity() {
         }
         bar.addView(seg, Ui.lp(-2, dp(44)).apply { leftMargin = dp(14); rightMargin = dp(8) })
 
+        add(Ui.button(this, "✨  Inspirations", Ui.Style.DARK) { openInspirations() })
         add(Ui.button(this, "📷  Scanner", Ui.Style.PRIMARY) { startScan(ScanActivity.MODE_ROOM) })
         add(Ui.button(this, "📏  Mètre AR", Ui.Style.DARK) { startScan(ScanActivity.MODE_MEASURE) })
         lateinit var exportBtn: Button
@@ -750,8 +752,30 @@ class EditorActivity : Activity() {
         }
     }
 
+    private fun openInspirations() {
+        handler.removeCallbacks(saveTask)
+        store.save(state.project)
+        @Suppress("DEPRECATION")
+        startActivityForResult(
+            Intent(this, com.ambroise.plan3d.inspi.InspirationActivity::class.java)
+                .putExtra(com.ambroise.plan3d.inspi.InspirationActivity.EXTRA_ID, state.project.id),
+            REQ_INSPI
+        )
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_INSPI) {
+            // L'écran Inspirations a pu changer les couleurs, ajouter des meubles ou des inspirations.
+            store.load(state.project.id)?.let { fresh ->
+                state.checkpoint()
+                state.project.loadFrom(fresh)
+                state.validateSelection()
+                state.changed()
+                rebuildPanel()
+            }
+            return
+        }
         if (requestCode != REQ_SCAN || resultCode != RESULT_OK || data == null) return
         val arr = data.getFloatArrayExtra(ScanActivity.RES_CORNERS) ?: FloatArray(0)
         val h = data.getFloatExtra(ScanActivity.RES_HEIGHT, 0f)

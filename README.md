@@ -1,4 +1,4 @@
-# Plan 3D — v0.3
+# Plan 3D — v0.4
 
 Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augmentée, dessiner son plan au S Pen, le voir en 3D en temps réel et réagencer les meubles.
 
@@ -8,6 +8,7 @@ Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augment�
 - **Scan des meubles** : après les murs (ou seuls), on vise les 2 coins avant et 1 coin arrière au sol, puis le dessus du meuble. L'appli mesure largeur, profondeur et hauteur, prend sa couleur à la caméra, devine son type (à confirmer) et en fait un objet 3D séparé, découpé en pièces, à sa vraie place dans la pièce.
 - **Scan des éléments** (étape 2 du scan) : prises, interrupteurs, prises réseau/TV, plafonniers, spots, tableau électrique, radiateurs, arrivées et évacuations d'eau, thermostat, chaudière, ballon, poteaux, poutres, niches, bouches VMC, détecteurs de fumée, cadres, étagères et TV murales, avec une photo pour chacun. Portes et fenêtres mesurées (largeur, hauteur, allège) et hauteur sous plafond mesurée en visant le plafond.
 - **Calque Réseaux** à afficher/masquer, et alerte quand un meuble cache une prise, un radiateur ou une arrivée d'eau.
+- **Inspirations** : partage une épingle Pinterest (ou une image/un lien depuis Instagram, Chrome, la galerie) vers « Inspiration Plan 3D », ou importe depuis la galerie, un lien ou une photo. Analyse hors ligne : palette, style (scandinave, japandi, industriel, bohème…), matières, meubles reconnus. Liste de meubles à acheter (liens IKEA, Amazon, Google Shopping) aux dimensions adaptées à ta pièce, peintures avec quantité, pipette couleur, styles prêts à l'emploi, application de l'ambiance au projet, planche d'ambiance en PNG.
 - **Mètre AR** : mesure de distances entre des points visés (sol, murs, meubles).
 - **Plan 2D au S Pen** : murs, pièces rectangulaires, portes, fenêtres, gomme, mesure. Aimantation aux angles, aux murs et à 45°. Cotes automatiques, détection des pièces fermées et surface en m². Saisie des dimensions à la main.
 - **S Pen** : le stylet dessine, les doigts déplacent et zooment, la paume est ignorée. Bouton du S Pen maintenu = gomme. Option « dessin au doigt ».

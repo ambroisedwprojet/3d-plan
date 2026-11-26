@@ -68,6 +68,26 @@ object ProjectJson {
             })
         }
         o.put("fixtures", fx)
+        val insp = JSONArray()
+        for (i in p.inspirations) {
+            insp.put(JSONObject().apply {
+                put("id", i.id)
+                put("file", i.file)
+                if (i.source != null) put("source", i.source)
+                put("palette", JSONArray().apply { for (c in i.palette) put(c) })
+                put("weights", JSONArray().apply { for (w in i.weights) put(w.toDouble()) })
+                put("tags", JSONArray().apply { for (t in i.tags) put(t) })
+                put("items", JSONArray().apply {
+                    for (it in i.items) put(JSONObject().apply {
+                        put("type", it.type); put("label", it.label); put("color", it.color); put("conf", it.confidence.toDouble())
+                    })
+                })
+                put("analyzed", i.analyzed)
+                put("added", i.added)
+            })
+        }
+        o.put("inspirations", insp)
+        o.put("palette", JSONArray().apply { for (c in p.palette) put(c) })
         val names = JSONObject()
         for ((k, v) in p.roomNames) names.put(k, v)
         o.put("roomNames", names)
@@ -151,6 +171,32 @@ object ProjectJson {
                 )
             )
         }
+        val insp = o.optJSONArray("inspirations") ?: JSONArray()
+        for (k in 0 until insp.length()) {
+            val i = insp.getJSONObject(k)
+            val pal = i.optJSONArray("palette") ?: JSONArray()
+            val ws = i.optJSONArray("weights") ?: JSONArray()
+            val tg = i.optJSONArray("tags") ?: JSONArray()
+            val its = i.optJSONArray("items") ?: JSONArray()
+            p.inspirations.add(
+                Inspiration(
+                    i.optString("id", UUID.randomUUID().toString()),
+                    i.optString("file", ""),
+                    if (i.has("source")) i.optString("source") else null,
+                    IntArray(pal.length()) { pal.optInt(it) },
+                    FloatArray(ws.length()) { ws.optDouble(it, 0.0).toFloat() },
+                    List(tg.length()) { tg.optString(it) },
+                    List(its.length()) {
+                        val d = its.getJSONObject(it)
+                        DetectedItem(d.optString("type", ""), d.optString("label", ""), d.optInt("color", 0), d.optDouble("conf", 0.0).toFloat())
+                    },
+                    i.optBoolean("analyzed", false),
+                    i.optLong("added", System.currentTimeMillis())
+                )
+            )
+        }
+        val pp = o.optJSONArray("palette")
+        if (pp != null) for (k in 0 until pp.length()) p.palette.add(pp.optInt(k))
         val names = o.optJSONObject("roomNames")
         if (names != null) {
             val it = names.keys()

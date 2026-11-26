@@ -81,6 +81,8 @@ class Project(var id: String, var name: String) {
     val openings = ArrayList<Opening>()
     val furniture = ArrayList<Furniture>()
     val fixtures = ArrayList<Fixture>()
+    val inspirations = ArrayList<Inspiration>()
+    val palette = ArrayList<Int>()
     val roomNames = HashMap<String, String>()
     var wallHeight = 2.5f
     var wallColor = 0xFFF2EEE8.toInt()
@@ -129,6 +131,8 @@ class Project(var id: String, var name: String) {
         openings.clear(); openings.addAll(o.openings)
         furniture.clear(); furniture.addAll(o.furniture)
         fixtures.clear(); fixtures.addAll(o.fixtures)
+        inspirations.clear(); inspirations.addAll(o.inspirations)
+        palette.clear(); palette.addAll(o.palette)
         roomNames.clear(); roomNames.putAll(o.roomNames)
         wallHeight = o.wallHeight
         wallColor = o.wallColor

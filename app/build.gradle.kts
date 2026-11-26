@@ -11,8 +11,8 @@ android {
         applicationId = "com.ambroise.plan3d"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.4.0"
     }
 
     signingConfigs {
@@ -49,4 +49,7 @@ android {
 
 dependencies {
     implementation("com.google.ar:core:1.44.0")
+    // Reconnaissance d'objets et d'étiquettes hors ligne (modèles inclus dans l'appli)
+    implementation("com.google.mlkit:image-labeling:17.0.8")
+    implementation("com.google.mlkit:object-detection:17.0.1")
 }
