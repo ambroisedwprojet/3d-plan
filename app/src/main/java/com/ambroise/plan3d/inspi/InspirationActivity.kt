@@ -247,7 +247,7 @@ class InspirationActivity : Activity() {
     private fun card(insp: Inspiration): View {
         val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.rounded(Color.WHITE, dp(14).toFloat(), Palette.LINE, dp(1))
+            background = Ui.rounded(Palette.PANEL, dp(14).toFloat(), Palette.LINE, dp(1))
             setPadding(dp(8), dp(8), dp(8), dp(10))
             isClickable = true
             setOnClickListener { showDetail(insp) }
@@ -261,7 +261,7 @@ class InspirationActivity : Activity() {
         }
         c.addView(iv, Ui.lp(-1, dp(200)))
         if (insp.analyzed && insp.palette.isNotEmpty()) {
-            val strip = Ui.row(this).apply { clipToOutline = true; background = Ui.rounded(Color.WHITE, dp(6).toFloat()) }
+            val strip = Ui.row(this).apply { clipToOutline = true; background = Ui.rounded(Palette.PANEL, dp(6).toFloat()) }
             insp.palette.forEachIndexed { i, col ->
                 strip.addView(View(this).apply { setBackgroundColor(col) }, Ui.lp(0, dp(16), maxOf(0.04f, insp.weights.getOrElse(i) { 0.1f })))
             }
@@ -439,7 +439,7 @@ class InspirationActivity : Activity() {
     private fun askLink() {
         val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
         val clipText = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString() else null
-        val input = EditText(this).apply {
+        val input = Ui.edit(this).apply {
             hint = "https://pin.it/…  ou l'adresse d'une page"
             setSingleLine(true)
             clipText?.let { InspirationImporter.extractUrl(it) }?.let { setText(it) }
@@ -448,7 +448,7 @@ class InspirationActivity : Activity() {
             setPadding(dp(22), dp(8), dp(22), 0)
             addView(input)
         }
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle("Importer depuis un lien")
             .setMessage("Épingle Pinterest, publication Instagram, page d'une boutique ou lien direct vers une image.")
             .setView(box)
@@ -547,7 +547,7 @@ class InspirationActivity : Activity() {
     }
 
     private fun confirmDelete(insp: Inspiration) {
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle("Retirer cette inspiration ?")
             .setPositiveButton("Retirer") { _, _ ->
                 project.inspirations.remove(insp)
@@ -622,7 +622,7 @@ class InspirationActivity : Activity() {
                 "${FurnitureCatalog.byId(it.type).label.lowercase(Locale.FRANCE)} ${ColorTools.name(it.color)}"
             }, 13.5f, Palette.TEXT_SOFT), Ui.lp(-1, -2).apply { topMargin = dp(8) })
         }
-        val b = AlertDialog.Builder(this)
+        val b = Ui.dialog(this)
             .setView(box)
             .setPositiveButton("Fermer", null)
             .setNegativeButton("Retirer") { _, _ -> confirmDelete(insp) }
@@ -719,7 +719,7 @@ class InspirationActivity : Activity() {
         floor?.let { lines.add("• Sol : ton ${ColorTools.name(it)}") }
         wood?.let { lines.add("• Meubles en bois : ${ColorTools.name(it)}") }
         if (textiles.isNotEmpty()) lines.add("• Canapé, fauteuils, lit, tapis : " + textiles.take(3).joinToString(", ") { ColorTools.name(it) })
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle("Appliquer cette ambiance ?")
             .setMessage(lines.joinToString("\n") + "\n\nTu pourras revenir en arrière avec ↶ dans le plan.")
             .setPositiveButton("Appliquer") { _, _ -> applyColors(wall, floor, wood, textiles, metal) }
@@ -728,7 +728,7 @@ class InspirationActivity : Activity() {
     }
 
     private fun confirmPreset(ps: StylePreset) {
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle("Style ${ps.label}")
             .setMessage(ps.description + "\n\nMurs, sol et couleurs des meubles de ton projet seront adaptés. Meubles typiques : " +
                 ps.suggested.joinToString(", ") { FurnitureCatalog.byId(it).label.lowercase(Locale.FRANCE) } + ".")
@@ -778,6 +778,10 @@ class InspirationActivity : Activity() {
             Ui.toast(this, "Ajoute d'abord des inspirations")
             return
         }
+        Exporter.light { exportMoodboardRaw() }
+    }
+
+    private fun exportMoodboardRaw() {
         val W = 2400
         val H = 1500
         val bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)

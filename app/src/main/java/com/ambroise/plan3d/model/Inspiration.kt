@@ -62,7 +62,11 @@ object StylePresets {
     fun byId(id: String): StylePreset? = all.firstOrNull { it.id == id }
 
     /** Meubles en bois / textiles / métal pour savoir quelle couleur leur donner. */
-    val woodTypes = setOf("table", "table_basse", "chevet", "commode", "bibliotheque", "bureau", "meuble_tv", "chaise", "armoire")
-    val textileTypes = setOf("canape", "fauteuil", "lit", "lit_simple", "tapis")
-    val metalTypes = setOf("lampadaire", "tv")
+    val woodTypes = setOf(
+        "table", "table_basse", "table_basse_ronde", "table_ronde", "chevet", "commode", "bibliotheque", "bureau", "bureau_angle",
+        "meuble_tv", "chaise", "armoire", "console", "buffet", "vitrine", "banc", "banc_entree", "etagere", "coffre",
+        "tete_lit", "coiffeuse", "dressing", "meuble_chaussures", "lavabo", "double_vasque", "colonne_sdb", "tabouret_bar"
+    )
+    val textileTypes = setOf("canape", "canape_angle", "fauteuil", "pouf", "lit", "lit_simple", "lit_superpose", "tapis", "tapis_rond", "salon_jardin")
+    val metalTypes = setOf("lampadaire", "lampadaire_arc", "suspension", "tv", "chaise_bureau")
 }

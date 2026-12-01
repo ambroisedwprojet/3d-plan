@@ -15,6 +15,8 @@ object ProjectJson {
         o.put("wallHeight", p.wallHeight.toDouble())
         o.put("wallColor", p.wallColor)
         o.put("floorColor", p.floorColor)
+        if (p.floorTexture != null) { o.put("floorTex", p.floorTexture); o.put("floorTexScale", p.floorTexScale.toDouble()) }
+        if (p.wallTexture != null) { o.put("wallTex", p.wallTexture); o.put("wallTexScale", p.wallTexScale.toDouble()) }
         o.put("created", p.created)
         o.put("modified", p.modified)
         o.put("nextId", p.nextId)
@@ -52,6 +54,9 @@ object ProjectJson {
                 put("c1", f.color); put("c2", f.color2)
                 put("locked", f.locked)
                 put("elev", f.elevation.toDouble())
+                if (f.texture != null) { put("tex", f.texture); put("texScale", f.texScale.toDouble()); put("texColor", f.texColor) }
+                if (f.name != null) put("name", f.name)
+                if (f.model != null) put("model", f.model)
             })
         }
         o.put("furniture", fs)
@@ -99,6 +104,10 @@ object ProjectJson {
         p.wallHeight = o.optDouble("wallHeight", 2.5).toFloat()
         p.wallColor = o.optInt("wallColor", p.wallColor)
         p.floorColor = o.optInt("floorColor", p.floorColor)
+        if (o.has("floorTex")) p.floorTexture = o.optString("floorTex")
+        p.floorTexScale = o.optDouble("floorTexScale", 0.6).toFloat()
+        if (o.has("wallTex")) p.wallTexture = o.optString("wallTex")
+        p.wallTexScale = o.optDouble("wallTexScale", 0.5).toFloat()
         p.created = o.optLong("created", System.currentTimeMillis())
         p.modified = o.optLong("modified", p.created)
         var maxId = 0L
@@ -146,7 +155,12 @@ object ProjectJson {
                     f.optDouble("h", t.h.toDouble()).toFloat(),
                     f.optInt("c1", t.color), f.optInt("c2", t.color2),
                     f.optBoolean("locked", false),
-                    f.optDouble("elev", 0.0).toFloat()
+                    f.optDouble("elev", 0.0).toFloat(),
+                    if (f.has("tex")) f.optString("tex") else null,
+                    f.optDouble("texScale", 0.5).toFloat(),
+                    if (f.has("name")) f.optString("name") else null,
+                    if (f.has("model")) f.optString("model") else null,
+                    f.optInt("texColor", 0)
                 )
             )
         }

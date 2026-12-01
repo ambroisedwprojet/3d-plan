@@ -51,7 +51,15 @@ object InspirationAnalyzer {
         "lamp" to "lampadaire", "lampshade" to "lampadaire", "light fixture" to "lampadaire",
         "houseplant" to "plante", "plant" to "plante", "flowerpot" to "plante",
         "rug" to "tapis", "carpet" to "tapis", "mat" to "tapis",
-        "television" to "tv", "refrigerator" to "frigo", "countertop" to "cuisine", "kitchen" to "cuisine"
+        "television" to "tv", "refrigerator" to "frigo", "countertop" to "cuisine", "kitchen" to "cuisine",
+        "infant bed" to "lit_bebe", "crib" to "lit_bebe", "bathtub" to "baignoire", "toilet" to "wc", "sink" to "lavabo",
+        "shower" to "douche_italienne", "oven" to "four_colonne", "microwave" to "micro_ondes", "washing machine" to "lave_linge",
+        "dishwasher" to "lave_vaisselle", "stairs" to "escalier_droit", "staircase" to "escalier_droit", "bench" to "banc",
+        "ottoman" to "pouf", "sideboard" to "buffet", "chandelier" to "suspension", "pendant" to "suspension",
+        "coat rack" to "porte_manteau", "vanity" to "coiffeuse", "mirror" to "miroir_mural", "patio" to "salon_jardin",
+        "umbrella" to "parasol", "barbecue" to "barbecue", "grill" to "barbecue", "hot tub" to "spa", "jacuzzi" to "spa",
+        "tree" to "arbre", "shrub" to "arbuste", "hedge" to "haie_bloc", "pergola" to "pergola", "gazebo" to "pergola",
+        "trampoline" to "trampoline", "fireplace" to "cheminee", "stove" to "poele", "cactus" to "cactus"
     )
 
     /** Matières et accessoires (anglais → français). */
@@ -126,7 +134,7 @@ object InspirationAnalyzer {
         }
     }
 
-    private fun typeFor(label: String): String? {
+    fun typeFor(label: String): String? {
         val t = label.lowercase(Locale.ROOT)
         toType[t]?.let { return it }
         for ((k, v) in toType) if (t.contains(k)) return v

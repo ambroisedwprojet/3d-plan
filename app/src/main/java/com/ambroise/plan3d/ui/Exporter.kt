@@ -25,6 +25,17 @@ import kotlin.math.min
 /** Exports enregistrés dans Téléchargements/Plan3D. */
 object Exporter {
 
+    /** Les exports (PNG, PDF) sont toujours rendus en thème clair, comme une feuille de papier. */
+    inline fun <T> light(block: () -> T): T {
+        val was = Palette.dark
+        Palette.dark = false
+        try {
+            return block()
+        } finally {
+            Palette.dark = was
+        }
+    }
+
     fun saveToDownloads(ctx: Context, name: String, mime: String, write: (OutputStream) -> Unit): Uri? {
         val resolver = ctx.contentResolver
         val values = ContentValues().apply {
@@ -58,7 +69,9 @@ object Exporter {
         return PlanTransform(s, w / 2f - b.center.x * s, h / 2f - b.center.y * s)
     }
 
-    fun planBitmap(p: Project, w: Int, h: Int, dp: Float, grid: Boolean = false): Bitmap {
+    fun planBitmap(p: Project, w: Int, h: Int, dp: Float, grid: Boolean = false): Bitmap = light { planBitmapRaw(p, w, h, dp, grid) }
+
+    private fun planBitmapRaw(p: Project, w: Int, h: Int, dp: Float, grid: Boolean): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val painter = PlanPainter(dp)
@@ -73,7 +86,9 @@ object Exporter {
         return bmp
     }
 
-    fun exportPng(ctx: Context, p: Project): Boolean {
+    fun exportPng(ctx: Context, p: Project): Boolean = light { exportPngRaw(ctx, p) }
+
+    private fun exportPngRaw(ctx: Context, p: Project): Boolean {
         val bmp = planBitmap(p, 3200, 2200, 3f, grid = true)
         val c = Canvas(bmp)
         val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 64f; color = Palette.TEXT; isFakeBoldText = true }
@@ -86,7 +101,9 @@ object Exporter {
         return ok
     }
 
-    fun exportPdf(ctx: Context, p: Project): Boolean {
+    fun exportPdf(ctx: Context, p: Project): Boolean = light { exportPdfRaw(ctx, p) }
+
+    private fun exportPdfRaw(ctx: Context, p: Project): Boolean {
         val doc = PdfDocument()
         val info = PdfDocument.PageInfo.Builder(842, 595, 1).create()
         val page = doc.startPage(info)
@@ -142,7 +159,7 @@ object Exporter {
         if (p.furniture.isEmpty()) { c.drawText("Aucun meuble", x, y, body); y += 14f }
         for (f in p.furniture) {
             val type = FurnitureCatalog.byId(f.type)
-            c.drawText("${type.label} — ${Geo.cm(f.w)} × ${Geo.cm(f.d)} × ${Geo.cm(f.h)} cm", x, y, body)
+            c.drawText("${FurnitureCatalog.labelOf(f)} — ${Geo.cm(f.w)} × ${Geo.cm(f.d)} × ${Geo.cm(f.h)} cm", x, y, body)
             y += 13f
             if (y > 560f) { c.drawText("…", x, y, body); break }
         }

@@ -323,9 +323,14 @@ class EditorState(val project: Project) {
 
     // ---------------------------------------------------------------- meubles
 
+    /** Fabrique optionnelle (meubles de « Mes meubles », couleurs du style choisi…). */
+    var furnitureFactory: ((String, Vec2, Long) -> Furniture?)? = null
+
     fun addFurniture(typeId: String, p: Vec2): Furniture {
-        val t = FurnitureCatalog.byId(typeId)
-        val f = Furniture(project.newId(), t.id, p.x, p.y, 0f, t.w, t.d, t.h, t.color, t.color2, false, t.elevation)
+        val f = furnitureFactory?.invoke(typeId, p, project.newId()) ?: run {
+            val t = FurnitureCatalog.byId(typeId)
+            Furniture(project.newId(), t.id, p.x, p.y, 0f, t.w, t.d, t.h, t.color, t.color2, false, t.elevation)
+        }
         project.furniture.add(f)
         if (snapping) snapFurnitureToWall(f, 0.4f)
         return f

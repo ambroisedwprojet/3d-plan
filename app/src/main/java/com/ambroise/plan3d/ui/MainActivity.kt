@@ -54,6 +54,11 @@ class MainActivity : Activity() {
         actions.addView(Ui.button(this, "＋  Nouveau projet", Ui.Style.PRIMARY) { newProject(false) }, Ui.lp(-2, dp(48)))
         actions.addView(Ui.button(this, "📷  Scanner une pièce", Ui.Style.DARK) { newProject(true) }, Ui.lp(-2, dp(48)).apply { leftMargin = dp(10) })
         actions.addView(Ui.button(this, "⤒  Importer un projet", Ui.Style.DARK) { importProject() }, Ui.lp(-2, dp(48)).apply { leftMargin = dp(10) })
+        actions.addView(android.view.View(this), Ui.lp(0, 1, 1f))
+        actions.addView(Ui.button(this, if (Palette.dark) "☀️  Thème clair" else "🌙  Thème sombre", Ui.Style.DARK) {
+            Palette.setDark(this, !Palette.dark)
+            recreate()
+        }, Ui.lp(-2, dp(48)).apply { leftMargin = dp(10) })
         header.addView(actions)
         root.addView(header, Ui.lp(-1, -2))
 
@@ -101,7 +106,7 @@ class MainActivity : Activity() {
     private fun card(p: Project): View {
         val c = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = Ui.rounded(Color.WHITE, dp(16).toFloat(), Palette.LINE, dp(1))
+            background = Ui.rounded(Palette.PANEL, dp(16).toFloat(), Palette.LINE, dp(1))
             setPadding(dp(10), dp(10), dp(10), dp(14))
             isClickable = true
             setOnClickListener { open(p.id, false) }
@@ -139,7 +144,7 @@ class MainActivity : Activity() {
     }
 
     private fun projectMenu(p: Project) {
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle(p.name)
             .setItems(arrayOf("Renommer", "Dupliquer", "Supprimer")) { _, which ->
                 when (which) {
@@ -151,7 +156,7 @@ class MainActivity : Activity() {
                         store.save(copy)
                         refresh()
                     }
-                    2 -> AlertDialog.Builder(this)
+                    2 -> Ui.dialog(this)
                         .setTitle("Supprimer « ${p.name} » ?")
                         .setMessage("Cette action est définitive.")
                         .setPositiveButton("Supprimer") { _, _ -> store.delete(p.id); refresh() }
@@ -164,7 +169,7 @@ class MainActivity : Activity() {
     }
 
     private fun rename(p: Project) {
-        val input = EditText(this).apply {
+        val input = Ui.edit(this).apply {
             setText(p.name)
             setSingleLine(true)
             setSelectAllOnFocus(true)
@@ -173,7 +178,7 @@ class MainActivity : Activity() {
             setPadding(dp(22), dp(8), dp(22), 0)
             addView(input)
         }
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle("Renommer")
             .setView(box)
             .setPositiveButton("OK") { _, _ ->

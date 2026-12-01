@@ -45,7 +45,7 @@ object Ui {
                 b.setTextColor(Color.WHITE)
             }
             Style.SECONDARY -> {
-                b.background = ripple(rounded(Color.WHITE, r, Palette.LINE, dp(ctx, 1)), false)
+                b.background = ripple(rounded(Palette.PANEL, r, Palette.LINE, dp(ctx, 1)), false)
                 b.setTextColor(Palette.TEXT)
             }
             Style.DARK -> {
@@ -61,7 +61,7 @@ object Ui {
                 b.setTextColor(Color.WHITE)
             }
             Style.DANGER -> {
-                b.background = ripple(rounded(Color.WHITE, r, Palette.DANGER, dp(ctx, 1)), false)
+                b.background = ripple(rounded(Palette.PANEL, r, Palette.DANGER, dp(ctx, 1)), false)
                 b.setTextColor(Palette.DANGER)
             }
             Style.CHIP -> {
@@ -111,7 +111,7 @@ object Ui {
     }
 
     fun warn(ctx: Context, s: String): TextView = text(ctx, s, 13.5f, Palette.DANGER).apply {
-        background = rounded(Color.rgb(250, 232, 229), dp(ctx, 12).toFloat())
+        background = rounded(Palette.DANGER_SOFT, dp(ctx, 12).toFloat())
         setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
         setLineSpacing(0f, 1.15f)
     }
@@ -188,6 +188,7 @@ object Ui {
         et.setSingleLine(true)
         et.setText(fmt(value))
         et.textSize = 15f
+        et.setTextColor(Palette.TEXT)
         et.gravity = Gravity.END or Gravity.CENTER_VERTICAL
         et.setSelectAllOnFocus(true)
         et.background = rounded(Palette.BG, dp(ctx, 8).toFloat(), Palette.LINE, dp(ctx, 1))
@@ -212,6 +213,17 @@ object Ui {
         r.addView(et, lp(dp(ctx, 96), -2))
         r.addView(text(ctx, unit, 13f, Palette.TEXT_SOFT).apply { setPadding(dp(ctx, 6), 0, 0, 0) }, lp(dp(ctx, 34), -2))
         return r
+    }
+
+    /** Boîte de dialogue au thème clair ou sombre. */
+    fun dialog(ctx: Context): android.app.AlertDialog.Builder = android.app.AlertDialog.Builder(
+        ctx, if (Palette.dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert
+    )
+
+    /** Champ de saisie lisible dans les deux thèmes. */
+    fun edit(ctx: Context): EditText = EditText(ctx).apply {
+        setTextColor(Palette.TEXT)
+        setHintTextColor(Palette.TEXT_SOFT)
     }
 
     fun toast(a: Activity, s: String) {

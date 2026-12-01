@@ -312,7 +312,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     private fun chooseElement() {
         val types = FixtureCatalog.types
         val labels = types.map { "${it.emoji}  ${it.label}   ·  ${it.group}" }.toTypedArray()
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle("Que veux-tu scanner ?")
             .setItems(labels) { _, which ->
                 elemType = types[which].id
@@ -339,7 +339,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             finish()
             return
         }
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle("Quitter sans enregistrer ?")
             .setMessage("Tout ce qui a été scanné sera perdu.")
             .setPositiveButton("Quitter") { _, _ -> finish() }
@@ -1549,7 +1549,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         val g = footprint(item.a, item.b, item.c)
         val types = FurnitureCatalog.types.sortedBy { if (it.id == item.type) 0 else 1 }
         val labels = types.map { t -> "${t.emoji}  ${t.label}" + if (t.id == item.type) "   (suggéré)" else "" }.toTypedArray()
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle("Quel est ce meuble ?  ${fmt(g[0])} × ${fmt(g[1])} × ${fmt(item.h)}")
             .setItems(labels) { _, which ->
                 item.type = types[which].id
@@ -1767,7 +1767,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             return
         }
         val area = abs(Geo.polygonArea(plan))
-        val input = EditText(this).apply {
+        val input = Ui.edit(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setText((ceil * 100f).roundToInt().toString())
             setSelectAllOnFocus(true)
@@ -1783,7 +1783,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             })
             addView(input)
         }
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle("Créer la pièce")
             .setView(box)
             .setPositiveButton("Créer") { _, _ ->

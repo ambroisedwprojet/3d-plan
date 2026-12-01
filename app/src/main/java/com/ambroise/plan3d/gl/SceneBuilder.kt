@@ -6,21 +6,35 @@ import com.ambroise.plan3d.model.FurnitureCatalog
 import com.ambroise.plan3d.model.Mount
 import com.ambroise.plan3d.model.Geo
 import com.ambroise.plan3d.model.OpeningType
+import com.ambroise.plan3d.model.Part
 import com.ambroise.plan3d.model.Project
 import com.ambroise.plan3d.model.Vec2
 import kotlin.math.atan2
 import kotlin.math.max
 import kotlin.math.min
 
-/** Une boîte à dessiner : matrice modèle (T·R·S du cube unité), couleur, surbrillance. */
-class Box3(val model: FloatArray, val color: Int, val alpha: Float, val highlight: Boolean)
+/**
+ * Une forme à dessiner : matrice modèle (T·R·S du cube ou du cylindre unité), couleur, surbrillance.
+ * size = dimensions réelles (pour plaquer la matière), texOff = décalage de la matière (murs continus).
+ */
+class Box3(
+    val model: FloatArray, val color: Int, val alpha: Float, val highlight: Boolean,
+    val shape: Int = Part.BOX,
+    val tex: String? = null,
+    val texScale: Float = 0.5f,
+    val size: FloatArray? = null,
+    val texOff: FloatArray? = null,
+    val emissive: Boolean = false,
+    val shadow: Boolean = false
+)
 
-/** Triangles (position + normale) d'une même couleur. */
-class MeshBatch(val color: Int, val data: FloatArray) {
+/** Triangles (position + normale) d'une même couleur ; la matière est plaquée en coordonnées du monde. */
+class MeshBatch(val color: Int, val data: FloatArray, val tex: String? = null, val texScale: Float = 1f) {
     val vertexCount: Int get() = data.size / 6
 }
 
-class SceneData(val boxes: List<Box3>, val meshes: List<MeshBatch>, val version: Int) {
+/** lights = positions (x, y, z) des lampes allumées en vue de nuit. */
+class SceneData(val boxes: List<Box3>, val meshes: List<MeshBatch>, val version: Int, val lights: FloatArray = FloatArray(0)) {
     companion object {
         val EMPTY = SceneData(emptyList(), emptyList(), -1)
     }
@@ -64,7 +78,14 @@ object SceneBuilder {
             fun piece(s0: Float, s1: Float, y0: Float, y1: Float, color: Int, alpha: Float = 1f, thick: Float = w.thickness) {
                 if (s1 - s0 < 0.002f || y1 - y0 < 0.002f) return
                 val mid = w.a + dir * ((s0 + s1) / 2f)
-                boxes.add(Box3(box(mid.x, (y0 + y1) / 2f, mid.y, ang, s1 - s0, y1 - y0, thick), color, alpha, false))
+                val isWall = color == p.wallColor && thick == w.thickness
+                val tex = if (isWall) p.wallTexture else null
+                boxes.add(Box3(
+                    box(mid.x, (y0 + y1) / 2f, mid.y, ang, s1 - s0, y1 - y0, thick), color, alpha, false,
+                    tex = tex, texScale = p.wallTexScale,
+                    size = if (tex != null) floatArrayOf(s1 - s0, y1 - y0, thick) else null,
+                    texOff = if (tex != null) floatArrayOf((s0 + s1) / 2f, (y0 + y1) / 2f, 0f) else null
+                ))
             }
             var cursor = -ext
             for (o in ops) {
@@ -107,15 +128,28 @@ object SceneBuilder {
                 }
             }
         }
-        if (floorData.isNotEmpty()) meshes.add(MeshBatch(p.floorColor, floorData.toFloatArray()))
+        if (floorData.isNotEmpty()) meshes.add(MeshBatch(p.floorColor, floorData.toFloatArray(), p.floorTexture, p.floorTexScale))
         if (ceilData.isNotEmpty()) meshes.add(MeshBatch(0xFFF7F6F3.toInt(), ceilData.toFloatArray()))
 
         // Meubles, pièce par pièce
+        val lights = ArrayList<Float>()
         for (f in p.furniture) {
             val hl = f.id == selectedFurniture
+            val lamp = FurnitureCatalog.lightOf(f)
+            if (lamp != null) {
+                val q = f.localToPlan(lamp[0], lamp[2])
+                lights.add(q.x); lights.add(f.elevation + lamp[1]); lights.add(q.y)
+            }
+            val lampColor = if (lamp != null) f.color2 else 0
             for (part in FurnitureCatalog.parts(f)) {
                 val pos = f.localToPlan(part.cx, part.cz)
-                boxes.add(Box3(box(pos.x, f.elevation + part.cy, pos.y, f.rotation, part.sx, part.sy, part.sz), part.color, part.alpha, hl))
+                boxes.add(Box3(
+                    box(pos.x, f.elevation + part.cy, pos.y, f.rotation + part.ry, part.sx, part.sy, part.sz), part.color, part.alpha, hl,
+                    shape = part.shape, tex = part.tex, texScale = part.texScale,
+                    size = if (part.tex != null) floatArrayOf(part.sx, part.sy, part.sz) else null,
+                    emissive = lamp != null && part.color == lampColor,
+                    shadow = part.alpha > 0.99f && part.sy > 0.02f
+                ))
             }
         }
 
@@ -130,14 +164,18 @@ object SceneBuilder {
                 }
                 if (wallsCut && fx.z - fx.h / 2f > cutH) continue
                 val hl = fx.id == selectedFixture
+                if (fx.type == "plafonnier" || fx.type == "spot") {
+                    lights.add(fx.x); lights.add(fx.z - fx.h / 2f - 0.05f); lights.add(fx.y)
+                }
+                val glow = fx.type == "plafonnier" || fx.type == "spot"
                 for (part in FixtureCatalog.parts(fx)) {
                     val pos = fx.localToPlan(part.cx, part.cz)
-                    boxes.add(Box3(box(pos.x, fx.z + part.cy, pos.y, fx.rotation, part.sx, part.sy, part.sz), part.color, part.alpha, hl))
+                    boxes.add(Box3(box(pos.x, fx.z + part.cy, pos.y, fx.rotation, part.sx, part.sy, part.sz), part.color, part.alpha, hl, emissive = glow))
                 }
             }
         }
 
         counter++
-        return SceneData(boxes, meshes, counter)
+        return SceneData(boxes, meshes, counter, lights.toFloatArray())
     }
 }

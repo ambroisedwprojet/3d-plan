@@ -75,7 +75,7 @@ class ShareReceiverActivity : Activity() {
         val store = ProjectStore(this)
         val projects = store.list()
         val labels = (listOf("＋  Nouveau projet") + projects.map { it.name }).toTypedArray()
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle("Ajouter l'inspiration à quel projet ?")
             .setItems(labels) { _, which ->
                 val p = if (which == 0) store.create("Inspirations ${projects.size + 1}") else projects[which - 1]

@@ -82,7 +82,7 @@ class PlanPainter(private val dp: Float) {
     }
 
     private fun drawRooms(c: Canvas, p: Project, t: PlanTransform, o: Opts) {
-        val floorTint = Palette.mix(p.floorColor, Color.WHITE, 0.62f)
+        val floorTint = Palette.mix(p.floorColor, Palette.PLAN_BG, 0.6f)
         for (face in p.rooms()) {
             path.reset()
             face.points.forEachIndexed { i, q ->
@@ -112,17 +112,17 @@ class PlanPainter(private val dp: Float) {
         for (f in p.furniture) {
             val parts = FurnitureCatalog.parts(f).sortedBy { it.cy + it.sy / 2f }
             for (part in parts) {
-                val q1 = f.localToPlan(part.cx - part.sx / 2f, part.cz - part.sz / 2f)
-                val q2 = f.localToPlan(part.cx + part.sx / 2f, part.cz - part.sz / 2f)
-                val q3 = f.localToPlan(part.cx + part.sx / 2f, part.cz + part.sz / 2f)
-                val q4 = f.localToPlan(part.cx - part.sx / 2f, part.cz + part.sz / 2f)
+                val ol = FurnitureCatalog.outline(part)
                 path.reset()
-                path.moveTo(t.sx(q1.x), t.sy(q1.y))
-                path.lineTo(t.sx(q2.x), t.sy(q2.y))
-                path.lineTo(t.sx(q3.x), t.sy(q3.y))
-                path.lineTo(t.sx(q4.x), t.sy(q4.y))
+                var i = 0
+                while (i < ol.size) {
+                    val q = f.localToPlan(ol[i], ol[i + 1])
+                    if (i == 0) path.moveTo(t.sx(q.x), t.sy(q.y)) else path.lineTo(t.sx(q.x), t.sy(q.y))
+                    i += 2
+                }
                 path.close()
-                fill.color = Palette.mix(part.color, Color.WHITE, 0.12f)
+                val pc = if (part.tex != null && f.texColor != 0) f.texColor else part.color
+                fill.color = Palette.mix(pc, Color.WHITE, 0.12f)
                 c.drawPath(path, fill)
                 stroke.color = 0x33000000
                 stroke.strokeWidth = maxOf(1f, 0.6f * dp)
@@ -278,7 +278,7 @@ class PlanPainter(private val dp: Float) {
             val ly = t.sy(labelPos.y)
             val selected = sel is Selection.FixtureSel && sel.id == fx.id
             val hidden = fx.id in o.hidden
-            fill.color = if (selected) Palette.ACCENT else if (hidden) Palette.DANGER else Color.WHITE
+            fill.color = if (selected) Palette.ACCENT else if (hidden) Palette.DANGER else Palette.PANEL
             c.drawCircle(lx, ly, 10f * dp, fill)
             stroke.color = if (hidden) Palette.DANGER else Palette.FIXTURE
             stroke.strokeWidth = 1.5f * dp

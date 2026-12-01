@@ -41,7 +41,12 @@ class Furniture(
     var color: Int,
     var color2: Int,
     var locked: Boolean = false,
-    var elevation: Float = 0f
+    var elevation: Float = 0f,
+    var texture: String? = null,
+    var texScale: Float = 0.5f,
+    var name: String? = null,
+    var model: String? = null,
+    var texColor: Int = 0
 ) {
     val center: Vec2 get() = Vec2(x, y)
 
@@ -73,7 +78,7 @@ class Furniture(
         localToPlan(w / 2f, d / 2f), localToPlan(-w / 2f, d / 2f)
     )
 
-    fun copy(newId: Long = id) = Furniture(newId, type, x, y, rotation, w, d, h, color, color2, locked, elevation)
+    fun copy(newId: Long = id) = Furniture(newId, type, x, y, rotation, w, d, h, color, color2, locked, elevation, texture, texScale, name, model, texColor)
 }
 
 class Project(var id: String, var name: String) {
@@ -87,6 +92,10 @@ class Project(var id: String, var name: String) {
     var wallHeight = 2.5f
     var wallColor = 0xFFF2EEE8.toInt()
     var floorColor = 0xFFC9A27E.toInt()
+    var floorTexture: String? = null
+    var floorTexScale = 0.6f
+    var wallTexture: String? = null
+    var wallTexScale = 0.5f
     var created = System.currentTimeMillis()
     var modified = created
     var nextId = 1L
@@ -137,6 +146,10 @@ class Project(var id: String, var name: String) {
         wallHeight = o.wallHeight
         wallColor = o.wallColor
         floorColor = o.floorColor
+        floorTexture = o.floorTexture
+        floorTexScale = o.floorTexScale
+        wallTexture = o.wallTexture
+        wallTexScale = o.wallTexScale
         nextId = maxOf(nextId, o.nextId)
         revision++
     }

@@ -1,4 +1,4 @@
-# Plan 3D — v0.4
+# Plan 3D — v0.5
 
 Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augmentée, dessiner son plan au S Pen, le voir en 3D en temps réel et réagencer les meubles.
 
@@ -13,7 +13,11 @@ Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augment�
 - **Plan 2D au S Pen** : murs, pièces rectangulaires, portes, fenêtres, gomme, mesure. Aimantation aux angles, aux murs et à 45°. Cotes automatiques, détection des pièces fermées et surface en m². Saisie des dimensions à la main.
 - **S Pen** : le stylet dessine, les doigts déplacent et zooment, la paume est ignorée. Bouton du S Pen maintenu = gomme. Option « dessin au doigt ».
 - **3D en temps réel** : murs découpés autour des portes et fenêtres, sols, vues orbite / dessus / visite à hauteur d'yeux, murs coupés.
-- **Meubles en pièces 3D** : 19 meubles paramétriques (canapé, lit, armoire, bibliothèque, cuisine…), chacun découpé en pièces 3D recalculées selon ses dimensions. Déplacement au doigt en 2D comme en 3D, rotation, dos collé au mur automatiquement, couleurs, verrouillage, duplication.
+- **Meubles en pièces 3D** : 95 meubles paramétriques en 12 catégories (salon, chambre, cuisine, salle à manger, salle de bain, bureau, entrée et rangement, enfant, électroménager, éclairage, déco et plantes, extérieur), pièces carrées ou rondes, recalculées selon les dimensions. Déplacement au doigt en 2D comme en 3D, rotation, dos collé au mur automatiquement, couleurs, verrouillage, duplication, renommage.
+- **Catalogue** : recherche, favoris (appui long), récents, « Mes meubles », filtre de largeur maximale, style appliqué aux nouveaux meubles.
+- **Meuble depuis une photo produit** : on encadre le meuble, on prend un morceau de sa matière, l'appli reconnaît le type (hors ligne), propose ses couleurs ; on saisit les dimensions de la fiche produit.
+- **Matières** : 29 matières intégrées (parquets, point de Hongrie, carrelage, carreaux de ciment, béton ciré, marbre, terrazzo, briques, pierre, lambris, zellige, lin, velours, bouclette, cuir, cannage, rotin, métal, pelouse, gravier, lames de terrasse, dalles, pavés, eau…) et matières prises en photo (sol, murs, meubles), avec raccord invisible.
+- **Rendu** : ombres portées au sol, vue de nuit éclairée par les lampes, plafonniers et spots ; thème clair ou sombre.
 - **Écran partagé** 2D + 3D, annuler / rétablir, sauvegarde automatique hors ligne.
 - **Exports** dans Téléchargements › Plan3D : plan coté en PDF, image PNG, capture 3D, fichier projet (.json) ; import de projet.
 

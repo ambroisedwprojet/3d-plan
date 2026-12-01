@@ -11,8 +11,8 @@ android {
         applicationId = "com.ambroise.plan3d"
         minSdk = 29
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.4.2"
+        versionCode = 8
+        versionName = "0.5.0"
         ndk {
             // Galaxy Tab S10+ : processeur 64 bits ARM uniquement (APK bien plus léger)
             abiFilters += listOf("arm64-v8a")

@@ -27,6 +27,8 @@ import com.ambroise.plan3d.editor.Selection
 import com.ambroise.plan3d.editor.Tool
 import com.ambroise.plan3d.gl.Camera3D
 import com.ambroise.plan3d.gl.Scene3DView
+import com.ambroise.plan3d.gl.TextureLib
+import com.ambroise.plan3d.model.UserLibrary
 import com.ambroise.plan3d.model.Fixture
 import com.ambroise.plan3d.model.FixtureCatalog
 import com.ambroise.plan3d.model.Furniture
@@ -48,6 +50,8 @@ class EditorActivity : Activity() {
         const val EXTRA_AUTO_SCAN = "autoScan"
         private const val REQ_SCAN = 21
         private const val REQ_INSPI = 22
+        private const val REQ_TEX = 23
+        private const val REQ_PHOTO_FURN = 24
     }
 
     private lateinit var store: ProjectStore
@@ -70,6 +74,17 @@ class EditorActivity : Activity() {
     private var viewMode = 2
     private val handler = Handler(Looper.getMainLooper())
     private val saveTask = Runnable { store.save(state.project) }
+    private lateinit var nightBtn: Button
+
+    // Catalogue
+    private var catalogFilter = "Salon"
+    private var catalogQuery = ""
+    private var maxWidth = 0f
+    private var styleId: String? = null
+    private var catalogList: LinearLayout? = null
+
+    /** Cible de la matière prise en photo : "floor", "wall" ou "furn:<id>". */
+    private var texTarget: String? = null
 
     private fun dp(v: Int) = Ui.dp(this, v)
 
@@ -82,6 +97,7 @@ class EditorActivity : Activity() {
         val project = (if (id != null) store.load(id) else null) ?: store.create("Nouveau projet")
         state = EditorState(project)
         state.setTool(if (project.walls.isEmpty()) Tool.ROOM else Tool.SELECT)
+        state.furnitureFactory = { typeId, p, newId -> makeFurniture(typeId, p, newId) }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -226,7 +242,7 @@ class EditorActivity : Activity() {
         val ctrl = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(6), dp(6), dp(6))
-            background = Ui.rounded(Color.argb(215, 255, 255, 255), dp(14).toFloat())
+            background = Ui.rounded(Palette.withAlpha(Palette.PANEL, 225), dp(14).toFloat())
         }
         val modes = listOf(Camera3D.Mode.ORBIT to "🔄  Orbite", Camera3D.Mode.TOP to "⬇  Dessus", Camera3D.Mode.WALK to "🚶  Visite")
         for ((m, label) in modes) {
@@ -247,6 +263,12 @@ class EditorActivity : Activity() {
         layerBtn = Ui.button(this, "🔌  Réseaux", Ui.Style.CHIP_ON) { toggleFixtures() }
         layerBtn.textSize = 13.5f
         ctrl.addView(layerBtn, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
+        nightBtn = Ui.button(this, "🌙  Nuit", Ui.Style.CHIP) {
+            scene.night = !scene.night
+            refreshCamButtons()
+        }
+        nightBtn.textSize = 13.5f
+        ctrl.addView(nightBtn, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
         val fit = Ui.button(this, "⤢  Recentrer", Ui.Style.CHIP) { scene.fitCamera() }
         fit.textSize = 13.5f
         ctrl.addView(fit, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
@@ -279,6 +301,10 @@ class EditorActivity : Activity() {
         for ((m, b) in camButtons) Ui.styleButton(b, if (scene.cam.mode == m) Ui.Style.CHIP_ON else Ui.Style.CHIP)
         Ui.styleButton(cutBtn, if (scene.wallsCut) Ui.Style.CHIP_ON else Ui.Style.CHIP)
         if (::layerBtn.isInitialized) Ui.styleButton(layerBtn, if (state.showFixtures) Ui.Style.CHIP_ON else Ui.Style.CHIP)
+        if (::nightBtn.isInitialized) {
+            Ui.styleButton(nightBtn, if (scene.night) Ui.Style.CHIP_ON else Ui.Style.CHIP)
+            nightBtn.text = if (scene.night) "☀️  Jour" else "🌙  Nuit"
+        }
     }
 
     private fun applyViewMode() {
@@ -399,16 +425,36 @@ class EditorActivity : Activity() {
             }
         )
 
+        addButtons(
+            Ui.button(this, if (Palette.dark) "🌙  Thème : sombre" else "☀️  Thème : clair", Ui.Style.CHIP) {
+                Palette.setDark(this, !Palette.dark)
+                store.save(state.project)
+                recreate()
+            }
+        )
+
         add(Ui.section(this, "Couleur des murs"))
         add(Ui.swatches(this, FurnitureCatalog.wallColors, state.project.wallColor) { c ->
             edit { state.project.wallColor = c }
             rebuildPanel()
         }, 0)
+        add(materialRow("Matière des murs", state.project.wallTexture, TextureLib.WALL, "wall"), 6)
+        if (state.project.wallTexture != null) {
+            add(Ui.numberField(this, "Taille du motif", state.project.wallTexScale * 100f, "cm") { v ->
+                edit { state.project.wallTexScale = (v / 100f).coerceIn(0.05f, 10f) }
+            }, 0)
+        }
         add(Ui.section(this, "Sol"))
         add(Ui.swatches(this, FurnitureCatalog.floorColors, state.project.floorColor) { c ->
             edit { state.project.floorColor = c }
             rebuildPanel()
         }, 0)
+        add(materialRow("Matière du sol", state.project.floorTexture, TextureLib.FLOOR, "floor"), 6)
+        if (state.project.floorTexture != null) {
+            add(Ui.numberField(this, "Taille du motif", state.project.floorTexScale * 100f, "cm") { v ->
+                edit { state.project.floorTexScale = (v / 100f).coerceIn(0.05f, 10f) }
+            }, 0)
+        }
 
         val p = state.project
         add(Ui.section(this, "Résumé"))
@@ -418,36 +464,84 @@ class EditorActivity : Activity() {
         if (hidden.isNotEmpty()) {
             val lines = hidden.entries.take(6).joinToString("\n") { (id, f) ->
                 val fx = p.fixture(id)
-                "• ${FixtureCatalog.byId(fx?.type ?: "prise").label} derrière : ${FurnitureCatalog.byId(f.type).label}"
+                "• ${FixtureCatalog.byId(fx?.type ?: "prise").label} derrière : ${FurnitureCatalog.labelOf(f)}"
             }
             add(Ui.warn(this, "⚠  ${hidden.size} élément(s) caché(s) par des meubles\n$lines"), 10)
         }
     }
 
     private fun catalogPanel() {
-        add(Ui.section(this, "🛋️  Catalogue"), 0)
-        add(Ui.tip(this, toolTip()), 0)
-        for (cat in FurnitureCatalog.categories) {
-            add(Ui.section(this, cat))
-            val types = FurnitureCatalog.types.filter { it.category == cat }
-            var i = 0
-            while (i < types.size) {
-                val row = ArrayList<Button>()
-                for (t in types.subList(i, minOf(i + 2, types.size))) {
-                    val b = Ui.button(this, "${t.emoji}  ${t.label}", if (state.pendingType == t.id) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
-                        state.pendingType = t.id
-                        rebuildPanel()
-                    }
-                    b.textSize = 13.5f
-                    b.gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                    row.add(b)
+        add(Ui.section(this, "🛋️  Catalogue · ${FurnitureCatalog.types.size} meubles"), 0)
+        add(Ui.tip(this, toolTip() + " Appui long : ajouter aux favoris."), 0)
+
+        val search = Ui.edit(this).apply {
+            hint = "🔍  Rechercher : douche, lit bébé, îlot…"
+            setSingleLine(true)
+            textSize = 15f
+            setText(catalogQuery)
+            background = Ui.rounded(Palette.BG, dp(12).toFloat(), Palette.LINE, dp(1))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(e: android.text.Editable?) {
+                    catalogQuery = e?.toString() ?: ""
+                    refreshCatalogList()
                 }
-                if (row.size == 1) row.add(Ui.button(this, "", Ui.Style.CHIP) {}.apply { visibility = View.INVISIBLE })
-                addButtons(*row.toTypedArray())
-                i += 2
-            }
+            })
         }
-        add(Ui.section(this, "Ou"))
+        add(search, 4)
+
+        // Filtres : favoris, récents, Mes meubles, puis catégories
+        val chips = Ui.row(this)
+        val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }
+        val filters = listOf("*fav" to "★ Favoris", "*recent" to "🕘 Récents", "*lib" to "📦 Mes meubles") +
+            FurnitureCatalog.categories.map { it to it }
+        for ((key, label) in filters) {
+            val b = Ui.button(this, label, if (catalogFilter == key && catalogQuery.isBlank()) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                catalogFilter = key
+                catalogQuery = ""
+                rebuildPanel()
+            }
+            b.textSize = 13f
+            chips.addView(b, Ui.lp(-2, dp(40)).apply { rightMargin = dp(6) })
+        }
+        add(hs, 8)
+
+        lateinit var widthBtn: Button
+        widthBtn = Ui.button(this, if (maxWidth > 0f) "↔ ≤ ${Ui.fmt(maxWidth * 100f)} cm" else "↔ Toutes largeurs", if (maxWidth > 0f) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+            val pm = PopupMenu(this, widthBtn)
+            val opts = listOf(0f, 0.5f, 0.8f, 1.0f, 1.4f, 1.8f, 2.2f)
+            opts.forEachIndexed { i, v -> pm.menu.add(0, i, i, if (v == 0f) "Toutes largeurs" else "Largeur ≤ ${Ui.fmt(v * 100f)} cm") }
+            pm.setOnMenuItemClickListener { maxWidth = opts[it.itemId]; rebuildPanel(); true }
+            pm.show()
+        }
+        lateinit var styleBtn: Button
+        val st = styleId?.let { com.ambroise.plan3d.model.StylePresets.byId(it) }
+        styleBtn = Ui.button(this, if (st != null) "🎨 ${st.label}" else "🎨 Style : aucun", if (st != null) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+            val pm = PopupMenu(this, styleBtn)
+            pm.menu.add(0, 0, 0, "Aucun (couleurs d'origine)")
+            com.ambroise.plan3d.model.StylePresets.all.forEachIndexed { i, p -> pm.menu.add(0, i + 1, i + 1, "${p.label} — ${p.description}") }
+            pm.setOnMenuItemClickListener {
+                styleId = if (it.itemId == 0) null else com.ambroise.plan3d.model.StylePresets.all[it.itemId - 1].id
+                rebuildPanel(); true
+            }
+            pm.show()
+        }
+        widthBtn.textSize = 13f
+        styleBtn.textSize = 13f
+        addButtons(widthBtn, styleBtn)
+        if (st != null) add(Ui.text(this, "Les nouveaux meubles prennent les couleurs du style ${st.label}.", 12.5f, Palette.TEXT_SOFT), 4)
+
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        catalogList = list
+        add(list, 4)
+        refreshCatalogList()
+
+        add(Ui.section(this, "Créer"))
+        addButtons(Ui.button(this, "📷  Meuble depuis une photo produit") {
+            startActivityForResult(Intent(this, PhotoCropActivity::class.java).putExtra(PhotoCropActivity.EXTRA_MODE, PhotoCropActivity.MODE_FURNITURE), REQ_PHOTO_FURN)
+        })
         addButtons(Ui.button(this, "➕  Ajouter au centre de la vue", Ui.Style.PRIMARY) {
             state.checkpoint()
             val f = state.addFurniture(state.pendingType, plan.centerPoint())
@@ -457,9 +551,188 @@ class EditorActivity : Activity() {
         })
     }
 
+    /** Remplit la liste du catalogue selon la recherche et les filtres (sans reconstruire le champ de recherche). */
+    private fun refreshCatalogList() {
+        val list = catalogList ?: return
+        list.removeAllViews()
+        val favs = UserLibrary.favorites(this)
+        val lib = UserLibrary.all(this)
+        // Entrées : (clé, libellé, largeur)
+        val entries = ArrayList<Triple<String, String, Float>>()
+        fun addType(t: com.ambroise.plan3d.model.FurnitureType) = entries.add(Triple(t.id, "${t.emoji}  ${t.label}", t.w))
+        fun addLib(it: com.ambroise.plan3d.model.LibItem) = entries.add(Triple("lib:${it.id}", "📦  ${it.name}", it.w))
+        if (catalogQuery.isNotBlank()) {
+            FurnitureCatalog.search(catalogQuery).forEach { addType(it) }
+            val n = FurnitureCatalog.norm(catalogQuery)
+            lib.filter { FurnitureCatalog.norm(it.name + " " + FurnitureCatalog.byId(it.type).label).contains(n) }.forEach { addLib(it) }
+        } else when (catalogFilter) {
+            "*fav" -> favs.forEach { k ->
+                if (k.startsWith("lib:")) UserLibrary.get(this, k.substring(4))?.let { addLib(it) }
+                else FurnitureCatalog.types.firstOrNull { it.id == k }?.let { addType(it) }
+            }
+            "*recent" -> UserLibrary.recents(this).forEach { k ->
+                if (k.startsWith("lib:")) UserLibrary.get(this, k.substring(4))?.let { addLib(it) }
+                else FurnitureCatalog.types.firstOrNull { it.id == k }?.let { addType(it) }
+            }
+            "*lib" -> lib.forEach { addLib(it) }
+            else -> FurnitureCatalog.types.filter { it.category == catalogFilter }.forEach { addType(it) }
+        }
+        val shown = if (maxWidth > 0f) entries.filter { it.third <= maxWidth + 0.001f } else entries
+        if (shown.isEmpty()) {
+            val msg = when {
+                catalogQuery.isNotBlank() -> "Aucun meuble ne correspond à « $catalogQuery »."
+                catalogFilter == "*fav" -> "Pas encore de favoris : fais un appui long sur un meuble."
+                catalogFilter == "*recent" -> "Les meubles que tu poses apparaîtront ici."
+                catalogFilter == "*lib" -> "Crée un meuble depuis une photo produit (bouton ci-dessous) : il sera rangé ici."
+                else -> "Aucun meuble à cette largeur."
+            }
+            list.addView(Ui.text(this, msg, 13.5f, Palette.TEXT_SOFT).apply { setPadding(0, dp(10), 0, dp(4)) })
+            return
+        }
+        var i = 0
+        while (i < shown.size) {
+            val row = ArrayList<Button>()
+            for ((key, label, _) in shown.subList(i, minOf(i + 2, shown.size))) {
+                val fav = key in favs
+                val b = Ui.button(this, (if (fav) "★ " else "") + label, if (state.pendingType == key) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                    state.pendingType = key
+                    refreshCatalogList()
+                }
+                b.textSize = 13.5f
+                b.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                b.setOnLongClickListener {
+                    if (key.startsWith("lib:")) libItemMenu(b, key.substring(4))
+                    else {
+                        val on = UserLibrary.toggleFavorite(this, key)
+                        Ui.toast(this, if (on) "Ajouté aux favoris" else "Retiré des favoris")
+                        refreshCatalogList()
+                    }
+                    true
+                }
+                row.add(b)
+            }
+            if (row.size == 1) row.add(Ui.button(this, "", Ui.Style.CHIP) {}.apply { visibility = View.INVISIBLE })
+            list.addView(Ui.buttonRow(this, *row.toTypedArray()), Ui.lp(-1, -2).apply { topMargin = dp(8) })
+            i += 2
+        }
+    }
+
+    private fun libItemMenu(anchor: View, id: String) {
+        val item = UserLibrary.get(this, id) ?: return
+        val pm = PopupMenu(this, anchor)
+        val fav = "lib:$id" in UserLibrary.favorites(this)
+        pm.menu.add(0, 1, 1, if (fav) "Retirer des favoris" else "Ajouter aux favoris")
+        pm.menu.add(0, 2, 2, "Infos (source, licence)")
+        pm.menu.add(0, 3, 3, "Supprimer de Mes meubles")
+        pm.setOnMenuItemClickListener {
+            when (it.itemId) {
+                1 -> { UserLibrary.toggleFavorite(this, "lib:$id"); refreshCatalogList() }
+                2 -> Ui.dialog(this).setTitle(item.name).setMessage(
+                    "Type : ${FurnitureCatalog.byId(item.type).label}\n" +
+                        "Dimensions : ${Ui.fmt(item.w * 100)} × ${Ui.fmt(item.d * 100)} × ${Ui.fmt(item.h * 100)} cm\n" +
+                        "Source : ${item.source ?: "—"}\nLicence : ${item.license ?: "—"}" + (item.author?.let { "\nAuteur : $it" } ?: "")
+                ).setPositiveButton("OK", null).show()
+                3 -> Ui.dialog(this).setTitle("Supprimer « ${item.name} » ?")
+                    .setMessage("Les meubles déjà posés dans tes projets restent en place.")
+                    .setPositiveButton("Supprimer") { _, _ ->
+                        UserLibrary.remove(this, id)
+                        if (state.pendingType == "lib:$id") state.pendingType = "canape"
+                        refreshCatalogList()
+                    }.setNegativeButton("Annuler", null).show()
+            }
+            true
+        }
+        pm.show()
+    }
+
+    /** Crée le meuble à poser : depuis Mes meubles, ou du catalogue avec les couleurs du style choisi. */
+    private fun makeFurniture(typeId: String, p: Vec2, newId: Long): Furniture? {
+        UserLibrary.pushRecent(this, typeId)
+        if (typeId.startsWith("lib:")) {
+            val item = UserLibrary.get(this, typeId.substring(4)) ?: return null
+            return item.toFurniture(newId, p.x, p.y)
+        }
+        val st = styleId?.let { com.ambroise.plan3d.model.StylePresets.byId(it) } ?: return null
+        val t = FurnitureCatalog.byId(typeId)
+        val f = Furniture(newId, t.id, p.x, p.y, 0f, t.w, t.d, t.h, t.color, t.color2, false, t.elevation)
+        when (t.id) {
+            in com.ambroise.plan3d.model.StylePresets.woodTypes -> f.color = st.wood
+            in com.ambroise.plan3d.model.StylePresets.textileTypes -> {
+                f.color = st.textiles[(newId % st.textiles.size).toInt()]
+                f.color2 = Palette.mix(f.color, Color.WHITE, 0.2f)
+            }
+            in com.ambroise.plan3d.model.StylePresets.metalTypes -> f.color = st.metal
+        }
+        return f
+    }
+
+    /** Ligne « matière » : vignette, nom, bouton pour changer. */
+    private fun materialRow(label: String, key: String?, use: Int, target: String): View {
+        val r = Ui.row(this)
+        val iv = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = Ui.rounded(Palette.BG, dp(8).toFloat(), Palette.LINE, dp(1))
+            clipToOutline = true
+        }
+        r.addView(iv, Ui.lp(dp(44), dp(44)))
+        if (key != null) Thread {
+            val b = TextureLib.thumb(this, key, dp(44))
+            handler.post { if (b != null) iv.setImageBitmap(b) }
+        }.start()
+        val b = Ui.button(this, "$label : ${TextureLib.label(key)}  ▾") {
+            MaterialPicker.show(this, label, use, key, { k -> applyMaterial(target, k, 0) }, {
+                texTarget = target
+                startActivityForResult(Intent(this, PhotoCropActivity::class.java).putExtra(PhotoCropActivity.EXTRA_MODE, PhotoCropActivity.MODE_TEXTURE), REQ_TEX)
+            })
+        }
+        b.textSize = 13.5f
+        b.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        r.addView(b, Ui.lp(0, -2, 1f).apply { leftMargin = dp(8) })
+        return r
+    }
+
+    /** Applique une matière (ou l'enlève si null) au sol, aux murs ou à un meuble. */
+    private fun applyMaterial(target: String, key: String?, photoColor: Int) {
+        val p = state.project
+        fun avgOf(k: String): Int {
+            if (photoColor != 0) return photoColor
+            val b = TextureLib.load(this, k) ?: return 0
+            return TextureLib.average(b).also { b.recycle() }
+        }
+        val tinted = TextureLib.isTinted(key)
+        when {
+            target == "floor" -> edit {
+                p.floorTexture = key
+                if (key != null) {
+                    p.floorTexScale = TextureLib.defaultScale(key, 1.0f)
+                    if (!tinted) avgOf(key).takeIf { it != 0 }?.let { p.floorColor = it }
+                }
+            }
+            target == "wall" -> edit {
+                p.wallTexture = key
+                if (key != null) {
+                    p.wallTexScale = TextureLib.defaultScale(key, 1.0f)
+                    if (!tinted) avgOf(key).takeIf { it != 0 }?.let { p.wallColor = it }
+                }
+            }
+            target.startsWith("furn:") -> {
+                val f = p.furn(target.substring(5).toLongOrNull() ?: return) ?: return
+                edit {
+                    f.texture = key
+                    if (key != null) {
+                        f.texScale = TextureLib.defaultScale(key, 0.5f)
+                        f.texColor = if (tinted) 0 else avgOf(key)
+                    } else f.texColor = 0
+                }
+            }
+        }
+        rebuildPanel()
+    }
+
     private fun furniturePanel(f: Furniture) {
         val t = FurnitureCatalog.byId(f.type)
-        add(Ui.section(this, "${t.emoji}  ${t.label}"), 0)
+        add(Ui.section(this, "${t.emoji}  ${FurnitureCatalog.labelOf(f)}"), 0)
+        if (f.name != null && f.name != t.label) add(Ui.text(this, t.label + " · " + t.category, 12.5f, Palette.TEXT_SOFT), 0)
         add(Ui.numberField(this, "Largeur", f.w * 100f, "cm") { v -> edit { f.w = (v / 100f).coerceIn(0.05f, 8f) } }, 0)
         add(Ui.numberField(this, "Profondeur", f.d * 100f, "cm") { v -> edit { f.d = (v / 100f).coerceIn(0.02f, 8f) } }, 0)
         add(Ui.numberField(this, "Hauteur", f.h * 100f, "cm") { v -> edit { f.h = (v / 100f).coerceIn(0.005f, 4f) } }, 0)
@@ -483,6 +756,12 @@ class EditorActivity : Activity() {
         add(Ui.swatches(this, FurnitureCatalog.furnitureColors, f.color) { c -> edit { f.color = c }; rebuildPanel() }, 0)
         add(Ui.section(this, "Couleur secondaire"))
         add(Ui.swatches(this, FurnitureCatalog.furnitureColors, f.color2) { c -> edit { f.color2 = c }; rebuildPanel() }, 0)
+        add(Ui.section(this, "Matière"))
+        add(materialRow("Matière", f.texture, TextureLib.FURN or TextureLib.FLOOR, "furn:${f.id}"), 0)
+        if (f.texture != null) {
+            add(Ui.numberField(this, "Taille du motif", f.texScale * 100f, "cm") { v -> edit { f.texScale = (v / 100f).coerceIn(0.03f, 5f) } }, 0)
+            if (TextureLib.isTinted(f.texture)) add(Ui.text(this, "Cette matière prend la couleur principale.", 12.5f, Palette.TEXT_SOFT), 2)
+        }
 
         add(Ui.section(this, "Actions"))
         addButtons(
@@ -494,6 +773,17 @@ class EditorActivity : Activity() {
                 state.select(Selection.Furn(c.id))
             }
         )
+        addButtons(
+            Ui.button(this, "✏️  Renommer") { renameFurniture(f) },
+            Ui.button(this, "📦  Mes meubles") {
+                val item = com.ambroise.plan3d.model.LibItem(
+                    UserLibrary.newId(), FurnitureCatalog.labelOf(f), f.type, t.category, f.w, f.d, f.h, f.color, f.color2,
+                    f.texture, f.texScale, f.texColor, null, "Projet ${state.project.name}", null, null, f.model
+                )
+                UserLibrary.add(this, item)
+                Ui.toast(this, "« ${item.name} » ajouté à Mes meubles")
+            }
+        )
         addButtons(Ui.button(this, "🗑  Supprimer", Ui.Style.DANGER) {
             edit { state.project.furniture.remove(f) }
             state.select(Selection.None)
@@ -503,6 +793,20 @@ class EditorActivity : Activity() {
             add(Ui.warn(this, "⚠  Ce meuble cache : " + covers.joinToString(", ") { FixtureCatalog.byId(it.type).label.lowercase(Locale.FRANCE) }), 14)
         }
         add(Ui.text(this, "Ce meuble est composé de ${FurnitureCatalog.parts(f).size} pièces 3D, recalculées à chaque changement de dimensions.", 12.5f, Palette.TEXT_SOFT), 14)
+    }
+
+    private fun renameFurniture(f: Furniture) {
+        val input = Ui.edit(this).apply {
+            setText(FurnitureCatalog.labelOf(f))
+            setSelectAllOnFocus(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        Ui.dialog(this).setTitle("Nom du meuble").setView(framed(input))
+            .setPositiveButton("OK") { _, _ ->
+                val n = input.text.toString().trim()
+                edit { f.name = if (n.isEmpty() || n == FurnitureCatalog.byId(f.type).label) null else n }
+                rebuildPanel()
+            }.setNegativeButton("Annuler", null).show()
     }
 
     private fun toggleFixtures() {
@@ -545,7 +849,7 @@ class EditorActivity : Activity() {
         val t = FixtureCatalog.byId(fx.type)
         add(Ui.section(this, "${t.emoji}  ${t.label}"), 0)
         state.hiddenBy(fx)?.let { f ->
-            add(Ui.warn(this, "⚠  Caché par : ${FurnitureCatalog.byId(f.type).label}. Déplace le meuble pour garder l'accès."), 0)
+            add(Ui.warn(this, "⚠  Caché par : ${FurnitureCatalog.labelOf(f)}. Déplace le meuble pour garder l'accès."), 0)
         }
         val photo = fx.photo
         if (photo != null) {
@@ -655,7 +959,7 @@ class EditorActivity : Activity() {
 
     private fun roomPanel(r: RoomDetector.Face) {
         add(Ui.section(this, "⬛  Pièce"), 0)
-        val name = EditText(this).apply {
+        val name = Ui.edit(this).apply {
             setText(state.project.roomName(r))
             setSingleLine(true)
             textSize = 16f
@@ -694,12 +998,12 @@ class EditorActivity : Activity() {
     // ================================================================== dialogues & actions
 
     private fun renameProject() {
-        val input = EditText(this).apply {
+        val input = Ui.edit(this).apply {
             setText(state.project.name)
             setSingleLine(true)
             setSelectAllOnFocus(true)
         }
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle("Nom du projet")
             .setView(framed(input))
             .setPositiveButton("OK") { _, _ ->
@@ -720,7 +1024,7 @@ class EditorActivity : Activity() {
     }
 
     private fun manualRoomDialog() {
-        fun field(hint: String, value: String) = EditText(this).apply {
+        fun field(hint: String, value: String) = Ui.edit(this).apply {
             this.hint = hint
             setText(value)
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
@@ -736,7 +1040,7 @@ class EditorActivity : Activity() {
             addView(Ui.text(this@EditorActivity, "Longueur (cm)", 13f, Palette.TEXT_SOFT))
             addView(lIn)
         }
-        AlertDialog.Builder(this)
+        Ui.dialog(this)
             .setTitle("Pièce rectangulaire")
             .setView(box)
             .setPositiveButton("Créer") { _, _ ->
@@ -789,6 +1093,33 @@ class EditorActivity : Activity() {
                 state.validateSelection()
                 state.changed()
                 rebuildPanel()
+            }
+            return
+        }
+        if (requestCode == REQ_TEX) {
+            val key = data?.getStringExtra(PhotoCropActivity.RES_KEY)
+            val target = texTarget
+            texTarget = null
+            if (resultCode == RESULT_OK && key != null && target != null) {
+                applyMaterial(target, key, data.getIntExtra(PhotoCropActivity.RES_COLOR, 0))
+                if (target == "floor" || target == "wall") {
+                    if (target == "floor") state.project.floorTexScale = 0.8f else state.project.wallTexScale = 0.8f
+                    state.changed()
+                }
+            }
+            return
+        }
+        if (requestCode == REQ_PHOTO_FURN) {
+            val id = data?.getStringExtra(PhotoCropActivity.RES_LIB_ID)
+            if (resultCode == RESULT_OK && id != null) {
+                state.pendingType = "lib:$id"
+                catalogFilter = "*lib"
+                state.checkpoint()
+                val f = state.addFurniture("lib:$id", plan.centerPoint())
+                state.changed()
+                state.select(Selection.Furn(f.id))
+                state.setTool(Tool.SELECT)
+                Ui.toast(this, "Meuble ajouté au plan et rangé dans Mes meubles")
             }
             return
         }

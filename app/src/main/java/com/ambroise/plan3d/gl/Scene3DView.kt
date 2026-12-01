@@ -27,9 +27,21 @@ import kotlin.math.sqrt
 class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceView(context) {
 
     val cam = Camera3D()
-    private val renderer = SceneRenderer(cam)
+    private val appCtx = context.applicationContext
+    private val renderer = SceneRenderer(cam) { key -> TextureLib.load(appCtx, key) }
     var wallsCut = false
         set(v) { field = v; rebuild() }
+
+    /** Vue de nuit : les lampes, plafonniers et spots éclairent la pièce. */
+    var night: Boolean
+        get() = renderer.night
+        set(v) { renderer.night = v; requestRender() }
+
+    /** Direction du soleil (vers le soleil) pour les ombres et la lumière. */
+    fun setSun(dir: FloatArray?) {
+        renderer.sunDir = dir ?: floatArrayOf(0.35f, 1f, 0.25f)
+        requestRender()
+    }
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val main = Handler(Looper.getMainLooper())
@@ -52,7 +64,25 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
 
     init {
         setEGLContextClientVersion(2)
-        setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+        // Tampon stencil pour des ombres sans double assombrissement ; repli sans stencil sinon.
+        setEGLConfigChooser { egl, display ->
+            fun choose(stencil: Int): javax.microedition.khronos.egl.EGLConfig? {
+                val attrs = intArrayOf(
+                    javax.microedition.khronos.egl.EGL10.EGL_RED_SIZE, 8,
+                    javax.microedition.khronos.egl.EGL10.EGL_GREEN_SIZE, 8,
+                    javax.microedition.khronos.egl.EGL10.EGL_BLUE_SIZE, 8,
+                    javax.microedition.khronos.egl.EGL10.EGL_ALPHA_SIZE, 8,
+                    javax.microedition.khronos.egl.EGL10.EGL_DEPTH_SIZE, 16,
+                    javax.microedition.khronos.egl.EGL10.EGL_STENCIL_SIZE, stencil,
+                    javax.microedition.khronos.egl.EGL10.EGL_RENDERABLE_TYPE, 4,
+                    javax.microedition.khronos.egl.EGL10.EGL_NONE
+                )
+                val num = IntArray(1)
+                val cfgs = arrayOfNulls<javax.microedition.khronos.egl.EGLConfig>(1)
+                return if (egl.eglChooseConfig(display, attrs, cfgs, 1, num) && num[0] > 0) cfgs[0] else null
+            }
+            choose(8) ?: choose(0) ?: throw IllegalArgumentException("Aucune configuration OpenGL")
+        }
         setRenderer(renderer)
         renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
     }
