@@ -7,6 +7,7 @@ import android.opengl.GLUtils
 import android.opengl.Matrix
 import android.util.Log
 import com.ambroise.plan3d.model.Part
+import com.ambroise.plan3d.model3d.MeshData
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.microedition.khronos.egl.EGLConfig
@@ -20,7 +21,19 @@ import kotlin.math.sqrt
  * Rendu 3D : cubes et cylindres colorés ou avec matière, sols, ombres portées au sol (jour)
  * et éclairage par les lampes de la pièce (nuit).
  */
-class SceneRenderer(private val cam: Camera3D, private val textureLoader: (String) -> Bitmap?) : GLSurfaceView.Renderer {
+class SceneRenderer(
+    private val cam: Camera3D,
+    private val textureLoader: (String) -> Bitmap?,
+    private val meshLoader: (String) -> MeshData? = { null }
+) : GLSurfaceView.Renderer {
+
+    /** Maillage importé chargé sur la carte graphique. */
+    private class GpuModel(val vbo: Int, val colors: IntArray, val first: IntArray, val count: IntArray)
+    private val gpuModels = HashMap<String, GpuModel?>()
+    private var uNormalScale = 0
+
+    /** Fond transparent (aperçu) au lieu du gris clair. */
+    @Volatile var clearColor: FloatArray? = null
 
     @Volatile var scene: SceneData = SceneData.EMPTY
     @Volatile var width = 1
@@ -79,6 +92,7 @@ class SceneRenderer(private val cam: Camera3D, private val textureLoader: (Strin
         uniform mat4 uModel;
         uniform vec3 uSize;
         uniform vec3 uTexOff;
+        uniform vec3 uNormalScale;
         attribute vec3 aPos;
         attribute vec3 aNormal;
         varying vec3 vNormal;
@@ -88,7 +102,7 @@ class SceneRenderer(private val cam: Camera3D, private val textureLoader: (Strin
         void main() {
             vec4 w = uModel * vec4(aPos, 1.0);
             vWorld = w.xyz;
-            vNormal = (uModel * vec4(aNormal, 0.0)).xyz;
+            vNormal = (uModel * vec4(aNormal * uNormalScale, 0.0)).xyz;
             vObj = aPos * uSize + uTexOff;
             vObjN = aNormal;
             gl_Position = uMVP * vec4(aPos, 1.0);
@@ -183,6 +197,8 @@ class SceneRenderer(private val cam: Camera3D, private val textureLoader: (Strin
         uShadow = GLES20.glGetUniformLocation(program, "uShadow")
         uLights = GLES20.glGetUniformLocation(program, "uLights")
         uLightCount = GLES20.glGetUniformLocation(program, "uLightCount")
+        uNormalScale = GLES20.glGetUniformLocation(program, "uNormalScale")
+        gpuModels.clear()
 
         val ids = IntArray(3)
         GLES20.glGenBuffers(3, ids, 0)
@@ -232,6 +248,41 @@ class SceneRenderer(private val cam: Camera3D, private val textureLoader: (Strin
         }
         textures[key] = id
         return id
+    }
+
+    /** Charge un modèle importé sur la carte graphique à sa première apparition. */
+    private fun gpu(key: String): GpuModel? {
+        if (gpuModels.containsKey(key)) return gpuModels[key]
+        var g: GpuModel? = null
+        try {
+            val m = meshLoader(key)
+            if (m != null && m.batches.isNotEmpty()) {
+                var total = 0
+                for (b in m.batches) total += b.data.size
+                val all = FloatArray(total)
+                val colors = IntArray(m.batches.size)
+                val first = IntArray(m.batches.size)
+                val count = IntArray(m.batches.size)
+                var off = 0
+                m.batches.forEachIndexed { i, b ->
+                    System.arraycopy(b.data, 0, all, off, b.data.size)
+                    colors[i] = b.color
+                    first[i] = off / 6
+                    count[i] = b.data.size / 6
+                    off += b.data.size
+                }
+                val ids = IntArray(1)
+                GLES20.glGenBuffers(1, ids, 0)
+                GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, ids[0])
+                GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, total * 4, GlUtil.floatBuffer(all), GLES20.GL_STATIC_DRAW)
+                GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+                g = GpuModel(ids[0], colors, first, count)
+            }
+        } catch (t: Throwable) {
+            Log.w("Plan3D", "modèle $key", t)
+        }
+        gpuModels[key] = g
+        return g
     }
 
     private fun uploadMeshes(s: SceneData) {
@@ -292,7 +343,9 @@ class SceneRenderer(private val cam: Camera3D, private val textureLoader: (Strin
     override fun onDrawFrame(gl: GL10?) {
         val s = scene
         val isNight = night
-        if (isNight) GLES20.glClearColor(0.06f, 0.07f, 0.11f, 1f) else GLES20.glClearColor(0.93f, 0.92f, 0.90f, 1f)
+        val cc = clearColor
+        if (cc != null) GLES20.glClearColor(cc[0], cc[1], cc[2], cc[3])
+        else if (isNight) GLES20.glClearColor(0.06f, 0.07f, 0.11f, 1f) else GLES20.glClearColor(0.93f, 0.92f, 0.90f, 1f)
         GLES20.glClearStencil(0)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -313,6 +366,7 @@ class SceneRenderer(private val cam: Camera3D, private val textureLoader: (Strin
         GLES20.glUniform1f(uNight, if (isNight) 1f else 0f)
         GLES20.glUniform1f(uShadow, 0f)
         GLES20.glUniform1f(uEmissive, 0f)
+        GLES20.glUniform3f(uNormalScale, 1f, 1f, 1f)
         val nl = minOf(8, s.lights.size / 3)
         GLES20.glUniform1i(uLightCount, nl)
         if (nl > 0) GLES20.glUniform3fv(uLights, nl, s.lights, 0)
@@ -351,6 +405,23 @@ class SceneRenderer(private val cam: Camera3D, private val textureLoader: (Strin
         GLES20.glUniform1f(uEmissive, 0f)
         setTexture(null, 1f, null, null)
 
+        // Modèles 3D importés
+        for (mi in s.models) {
+            val g = gpu(mi.key) ?: continue
+            bindVbo(g.vbo); bound = g.vbo
+            Matrix.multiplyMM(mvp, 0, vp, 0, mi.model, 0)
+            GLES20.glUniformMatrix4fv(uMVP, 1, false, mvp, 0)
+            GLES20.glUniformMatrix4fv(uModel, 1, false, mi.model, 0)
+            GLES20.glUniform1f(uHighlight, if (mi.highlight) 1f else 0f)
+            GLES20.glUniform3f(uNormalScale, 1f / (mi.w * mi.w), 1f / (mi.h * mi.h), 1f / (mi.d * mi.d))
+            for (k in g.colors.indices) {
+                setColor(g.colors[k], 1f)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, g.first[k], g.count[k])
+            }
+        }
+        GLES20.glUniform3f(uNormalScale, 1f, 1f, 1f)
+        bound = -1
+
         // Ombres portées au sol (de jour) : projection des meubles sur le plan y ≈ 0
         if (!isNight && shadows) {
             val y0 = 0.006f
@@ -384,6 +455,15 @@ class SceneRenderer(private val cam: Camera3D, private val textureLoader: (Strin
                 GLES20.glUniformMatrix4fv(uMVP, 1, false, mvp, 0)
                 GLES20.glUniformMatrix4fv(uModel, 1, false, tmp, 0)
                 drawShape(bx)
+            }
+            for (mi in s.models) {
+                val g = gpu(mi.key) ?: continue
+                bindVbo(g.vbo)
+                Matrix.multiplyMM(tmp, 0, shadowM, 0, mi.model, 0)
+                Matrix.multiplyMM(mvp, 0, vp, 0, tmp, 0)
+                GLES20.glUniformMatrix4fv(uMVP, 1, false, mvp, 0)
+                GLES20.glUniformMatrix4fv(uModel, 1, false, tmp, 0)
+                for (k in g.colors.indices) GLES20.glDrawArrays(GLES20.GL_TRIANGLES, g.first[k], g.count[k])
             }
             GLES20.glUniform1f(uShadow, 0f)
             if (hasStencil) GLES20.glDisable(GLES20.GL_STENCIL_TEST)

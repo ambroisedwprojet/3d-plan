@@ -52,6 +52,8 @@ class EditorActivity : Activity() {
         private const val REQ_INSPI = 22
         private const val REQ_TEX = 23
         private const val REQ_PHOTO_FURN = 24
+        private const val REQ_MODEL = 25
+        private const val REQ_BROWSER = 26
     }
 
     private lateinit var store: ProjectStore
@@ -82,6 +84,7 @@ class EditorActivity : Activity() {
     private var maxWidth = 0f
     private var styleId: String? = null
     private var catalogList: LinearLayout? = null
+    private val thumbCache = HashMap<String, android.graphics.Bitmap?>()
 
     /** Cible de la matière prise en photo : "floor", "wall" ou "furn:<id>". */
     private var texTarget: String? = null
@@ -538,10 +541,15 @@ class EditorActivity : Activity() {
         add(list, 4)
         refreshCatalogList()
 
-        add(Ui.section(this, "Créer"))
+        add(Ui.section(this, "Créer ou importer"))
         addButtons(Ui.button(this, "📷  Meuble depuis une photo produit") {
             startActivityForResult(Intent(this, PhotoCropActivity::class.java).putExtra(PhotoCropActivity.EXTRA_MODE, PhotoCropActivity.MODE_FURNITURE), REQ_PHOTO_FURN)
         })
+        addButtons(
+            Ui.button(this, "🌐  Modèles 3D gratuits") { startActivityForResult(Intent(this, BrowserActivity::class.java), REQ_BROWSER) },
+            Ui.button(this, "📥  Importer un fichier 3D") { startActivityForResult(Intent(this, ModelImportActivity::class.java), REQ_MODEL) }
+        )
+        add(Ui.text(this, "GLB, glTF, OBJ, FBX, DAE, 3DS, STL ou ZIP : le modèle est mis à tes dimensions et rangé dans Mes meubles.", 12.5f, Palette.TEXT_SOFT), 4)
         addButtons(Ui.button(this, "➕  Ajouter au centre de la vue", Ui.Style.PRIMARY) {
             state.checkpoint()
             val f = state.addFurniture(state.pendingType, plan.centerPoint())
@@ -600,6 +608,18 @@ class EditorActivity : Activity() {
                 }
                 b.textSize = 13.5f
                 b.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                if (key.startsWith("lib:")) UserLibrary.get(this, key.substring(4))?.thumb?.let { th ->
+                    val bmp = thumbCache.getOrPut(th) {
+                        BitmapFactory.decodeFile(java.io.File(UserLibrary.dir(this), th).absolutePath)?.let { android.graphics.Bitmap.createScaledBitmap(it, dp(34), dp(34), true) }
+                    }
+                    if (bmp != null) {
+                        val dr = android.graphics.drawable.BitmapDrawable(resources, bmp)
+                        dr.setBounds(0, 0, dp(34), dp(34))
+                        b.setCompoundDrawables(dr, null, null, null)
+                        b.compoundDrawablePadding = dp(8)
+                        b.text = (if (fav) "★ " else "") + label.removePrefix("📦  ")
+                    }
+                }
                 b.setOnLongClickListener {
                     if (key.startsWith("lib:")) libItemMenu(b, key.substring(4))
                     else {
@@ -635,7 +655,11 @@ class EditorActivity : Activity() {
                 3 -> Ui.dialog(this).setTitle("Supprimer « ${item.name} » ?")
                     .setMessage("Les meubles déjà posés dans tes projets restent en place.")
                     .setPositiveButton("Supprimer") { _, _ ->
+                        val mid = item.model
                         UserLibrary.remove(this, id)
+                        if (mid != null && state.project.furniture.none { it.model == mid } && store.list().none { pr -> pr.furniture.any { it.model == mid } }) {
+                            com.ambroise.plan3d.model3d.ModelStore.delete(mid)
+                        }
                         if (state.pendingType == "lib:$id") state.pendingType = "canape"
                         refreshCatalogList()
                     }.setNegativeButton("Annuler", null).show()
@@ -752,6 +776,23 @@ class EditorActivity : Activity() {
             } else Ui.toast(this, "Aucun mur à proximité")
         })
 
+        val modelOk = com.ambroise.plan3d.model3d.ModelStore.exists(f.model)
+        if (f.model != null) {
+            add(Ui.section(this, "Modèle 3D importé"))
+            val lib = UserLibrary.all(this).firstOrNull { it.model == f.model }
+            val info = StringBuilder()
+            if (!modelOk) info.append("⚠  Fichier du modèle absent sur cette tablette : affiché comme un meuble simple.\n")
+            lib?.source?.let { info.append("Source : $it\n") }
+            lib?.license?.let { info.append("Licence : $it\n") }
+            lib?.author?.let { info.append("Auteur : $it\n") }
+            if (info.isNotEmpty()) add(Ui.text(this, info.toString().trim(), 13f, Palette.TEXT_SOFT), 0)
+            addButtons(Ui.button(this, "↺  Proportions d'origine") {
+                val l = lib ?: return@button
+                edit { val k = f.w / l.w; f.d = l.d * k; f.h = l.h * k }
+                rebuildPanel()
+            })
+        }
+        if (!modelOk) {
         add(Ui.section(this, "Couleur principale"))
         add(Ui.swatches(this, FurnitureCatalog.furnitureColors, f.color) { c -> edit { f.color = c }; rebuildPanel() }, 0)
         add(Ui.section(this, "Couleur secondaire"))
@@ -761,6 +802,7 @@ class EditorActivity : Activity() {
         if (f.texture != null) {
             add(Ui.numberField(this, "Taille du motif", f.texScale * 100f, "cm") { v -> edit { f.texScale = (v / 100f).coerceIn(0.03f, 5f) } }, 0)
             if (TextureLib.isTinted(f.texture)) add(Ui.text(this, "Cette matière prend la couleur principale.", 12.5f, Palette.TEXT_SOFT), 2)
+        }
         }
 
         add(Ui.section(this, "Actions"))
@@ -792,7 +834,7 @@ class EditorActivity : Activity() {
         if (covers.isNotEmpty()) {
             add(Ui.warn(this, "⚠  Ce meuble cache : " + covers.joinToString(", ") { FixtureCatalog.byId(it.type).label.lowercase(Locale.FRANCE) }), 14)
         }
-        add(Ui.text(this, "Ce meuble est composé de ${FurnitureCatalog.parts(f).size} pièces 3D, recalculées à chaque changement de dimensions.", 12.5f, Palette.TEXT_SOFT), 14)
+        add(Ui.text(this, if (modelOk) "Modèle 3D importé, mis à l'échelle de ces dimensions." else "Ce meuble est composé de ${FurnitureCatalog.parts(f).size} pièces 3D, recalculées à chaque changement de dimensions.", 12.5f, Palette.TEXT_SOFT), 14)
     }
 
     private fun renameFurniture(f: Furniture) {
@@ -1106,6 +1148,22 @@ class EditorActivity : Activity() {
                     if (target == "floor") state.project.floorTexScale = 0.8f else state.project.wallTexScale = 0.8f
                     state.changed()
                 }
+            }
+            return
+        }
+        if (requestCode == REQ_MODEL || requestCode == REQ_BROWSER) {
+            val ids = if (requestCode == REQ_MODEL) listOfNotNull(data?.getStringExtra(ModelImportActivity.RES_LIB_ID))
+            else data?.getStringArrayExtra(BrowserActivity.RES_IDS)?.toList() ?: emptyList()
+            if (resultCode == RESULT_OK && ids.isNotEmpty()) {
+                catalogFilter = "*lib"
+                catalogQuery = ""
+                state.pendingType = "lib:${ids.last()}"
+                state.checkpoint()
+                val f = state.addFurniture("lib:${ids.last()}", plan.centerPoint())
+                state.changed()
+                state.select(Selection.Furn(f.id))
+                state.setTool(Tool.SELECT)
+                Ui.toast(this, if (ids.size == 1) "Modèle placé au centre du plan" else "${ids.size} modèles dans Mes meubles ; le dernier est placé")
             }
             return
         }

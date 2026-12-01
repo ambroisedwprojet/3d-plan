@@ -28,7 +28,7 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
 
     val cam = Camera3D()
     private val appCtx = context.applicationContext
-    private val renderer = SceneRenderer(cam) { key -> TextureLib.load(appCtx, key) }
+    private val renderer = SceneRenderer(cam, { key -> TextureLib.load(appCtx, key) }, { key -> com.ambroise.plan3d.model3d.ModelStore.load(key) })
     var wallsCut = false
         set(v) { field = v; rebuild() }
 

@@ -1,4 +1,4 @@
-# Plan 3D — v0.5
+# Plan 3D — v0.6
 
 Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augmentée, dessiner son plan au S Pen, le voir en 3D en temps réel et réagencer les meubles.
 
@@ -16,6 +16,8 @@ Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augment�
 - **Meubles en pièces 3D** : 95 meubles paramétriques en 12 catégories (salon, chambre, cuisine, salle à manger, salle de bain, bureau, entrée et rangement, enfant, électroménager, éclairage, déco et plantes, extérieur), pièces carrées ou rondes, recalculées selon les dimensions. Déplacement au doigt en 2D comme en 3D, rotation, dos collé au mur automatiquement, couleurs, verrouillage, duplication, renommage.
 - **Catalogue** : recherche, favoris (appui long), récents, « Mes meubles », filtre de largeur maximale, style appliqué aux nouveaux meubles.
 - **Meuble depuis une photo produit** : on encadre le meuble, on prend un morceau de sa matière, l'appli reconnaît le type (hors ligne), propose ses couleurs ; on saisit les dimensions de la fiche produit.
+- **Modèles 3D gratuits** : navigateur intégré vers Sketchfab, Poly Pizza, Kenney, Quaternius, Poly Haven, 3D Warehouse, BlenderKit, Free3D et CGTrader. Un modèle téléchargé est importé directement, avec le lien de la page, l'auteur et la licence devinée (CC0, CC BY…), gardés dans Mes meubles.
+- **Import de fichiers 3D** : GLB, glTF, OBJ (+ MTL), FBX binaire, Collada (.dae, .kmz), 3DS, STL et archives ZIP (choix du modèle dans un pack). Aperçu 3D, redressement, unité (m, cm, mm, pouces), mise à l'échelle aux dimensions réelles, catégorie ; les très gros modèles sont allégés automatiquement.
 - **Matières** : 29 matières intégrées (parquets, point de Hongrie, carrelage, carreaux de ciment, béton ciré, marbre, terrazzo, briques, pierre, lambris, zellige, lin, velours, bouclette, cuir, cannage, rotin, métal, pelouse, gravier, lames de terrasse, dalles, pavés, eau…) et matières prises en photo (sol, murs, meubles), avec raccord invisible.
 - **Rendu** : ombres portées au sol, vue de nuit éclairée par les lampes, plafonniers et spots ; thème clair ou sombre.
 - **Écran partagé** 2D + 3D, annuler / rétablir, sauvegarde automatique hors ligne.

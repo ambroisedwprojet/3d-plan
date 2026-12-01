@@ -7,6 +7,7 @@ import com.ambroise.plan3d.model.Mount
 import com.ambroise.plan3d.model.Geo
 import com.ambroise.plan3d.model.OpeningType
 import com.ambroise.plan3d.model.Part
+import com.ambroise.plan3d.model3d.ModelStore
 import com.ambroise.plan3d.model.Project
 import com.ambroise.plan3d.model.Vec2
 import kotlin.math.atan2
@@ -33,8 +34,14 @@ class MeshBatch(val color: Int, val data: FloatArray, val tex: String? = null, v
     val vertexCount: Int get() = data.size / 6
 }
 
+/** Modèle 3D importé placé dans la scène (maillage normalisé, mis à l'échelle w × h × d). */
+class ModelInst(val model: FloatArray, val key: String, val highlight: Boolean, val w: Float, val h: Float, val d: Float)
+
 /** lights = positions (x, y, z) des lampes allumées en vue de nuit. */
-class SceneData(val boxes: List<Box3>, val meshes: List<MeshBatch>, val version: Int, val lights: FloatArray = FloatArray(0)) {
+class SceneData(
+    val boxes: List<Box3>, val meshes: List<MeshBatch>, val version: Int,
+    val lights: FloatArray = FloatArray(0), val models: List<ModelInst> = emptyList()
+) {
     companion object {
         val EMPTY = SceneData(emptyList(), emptyList(), -1)
     }
@@ -133,8 +140,19 @@ object SceneBuilder {
 
         // Meubles, pièce par pièce
         val lights = ArrayList<Float>()
+        val models = ArrayList<ModelInst>()
         for (f in p.furniture) {
             val hl = f.id == selectedFurniture
+            val mid = f.model
+            if (mid != null && ModelStore.exists(mid)) {
+                val m = FloatArray(16)
+                Matrix.setIdentityM(m, 0)
+                Matrix.translateM(m, 0, f.x, f.elevation, f.y)
+                Matrix.rotateM(m, 0, -f.rotation, 0f, 1f, 0f)
+                Matrix.scaleM(m, 0, f.w, f.h, f.d)
+                models.add(ModelInst(m, mid, hl, f.w, f.h, f.d))
+                continue
+            }
             val lamp = FurnitureCatalog.lightOf(f)
             if (lamp != null) {
                 val q = f.localToPlan(lamp[0], lamp[2])
@@ -176,6 +194,6 @@ object SceneBuilder {
         }
 
         counter++
-        return SceneData(boxes, meshes, counter, lights.toFloatArray())
+        return SceneData(boxes, meshes, counter, lights.toFloatArray(), models)
     }
 }

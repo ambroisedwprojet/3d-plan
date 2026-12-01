@@ -17,6 +17,8 @@ class Camera3D {
     @Volatile var yaw = 35f
     @Volatile var pitch = 52f
     @Volatile var dist = 9f
+    /** Hauteur du point visé en orbite. */
+    @Volatile var ty = 0.6f
 
     // Visite
     @Volatile var ex = 0f
@@ -48,7 +50,7 @@ class Camera3D {
     fun view(m: FloatArray) {
         val e = eye()
         when (mode) {
-            Mode.ORBIT -> Matrix.setLookAtM(m, 0, e[0], e[1], e[2], tx, 0.6f, tz, 0f, 1f, 0f)
+            Mode.ORBIT -> Matrix.setLookAtM(m, 0, e[0], e[1], e[2], tx, ty, tz, 0f, 1f, 0f)
             Mode.TOP -> Matrix.setLookAtM(m, 0, e[0], e[1], e[2], tx, 0f, tz, 0f, 0f, -1f)
             Mode.WALK -> {
                 val d = walkDir()

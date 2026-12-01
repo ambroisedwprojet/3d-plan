@@ -110,7 +110,24 @@ class PlanPainter(private val dp: Float) {
     private fun drawFurniture(c: Canvas, p: Project, t: PlanTransform, o: Opts) {
         val sel = o.selection
         for (f in p.furniture) {
-            val parts = FurnitureCatalog.parts(f).sortedBy { it.cy + it.sy / 2f }
+            val hull = f.model?.let { com.ambroise.plan3d.model3d.ModelStore.hull(it) }
+            if (hull != null && hull.size >= 6) {
+                path.reset()
+                var k = 0
+                while (k < hull.size) {
+                    val q = f.localToPlan(hull[k] * f.w, hull[k + 1] * f.d)
+                    if (k == 0) path.moveTo(t.sx(q.x), t.sy(q.y)) else path.lineTo(t.sx(q.x), t.sy(q.y))
+                    k += 2
+                }
+                path.close()
+                fill.color = Palette.mix(f.color, Color.WHITE, 0.12f)
+                c.drawPath(path, fill)
+                stroke.color = 0x55000000
+                stroke.strokeWidth = maxOf(1f, 0.8f * dp)
+                stroke.pathEffect = null
+                c.drawPath(path, stroke)
+            }
+            val parts = if (hull != null) emptyList() else FurnitureCatalog.parts(f).sortedBy { it.cy + it.sy / 2f }
             for (part in parts) {
                 val ol = FurnitureCatalog.outline(part)
                 path.reset()
