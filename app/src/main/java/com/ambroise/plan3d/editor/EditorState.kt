@@ -239,7 +239,7 @@ class EditorState(val project: Project) {
             val dup = project.walls.any {
                 (it.a.dist(a) < 0.02f && it.b.dist(b) < 0.02f) || (it.a.dist(b) < 0.02f && it.b.dist(a) < 0.02f)
             }
-            if (!dup) project.walls.add(Wall(project.newId(), a, b, if (wallKind == "haie") 0.6f else if (wallKind == "cloture") 0.05f else if (wallKind == "muret" || wallKind == "soutenement") 0.2f else thickness, wallKind))
+            if (!dup) project.walls.add(Wall(project.newId(), a, b, if (wallKind == "haie") 0.6f else if (wallKind == "cloture" || wallKind == "garde_corps") 0.05f else if (wallKind == "muret" || wallKind == "soutenement") 0.2f else thickness, wallKind))
         }
     }
 

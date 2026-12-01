@@ -39,6 +39,8 @@ class PlanPainter(private val dp: Float) {
         var viewH = 0
         var showFixtures = true
         var hidden: Set<Long> = emptySet()
+        /** Murs du niveau du dessous, dessinés en filigrane. */
+        var ghost: List<com.ambroise.plan3d.model.Wall> = emptyList()
     }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -50,6 +52,14 @@ class PlanPainter(private val dp: Float) {
     fun draw(c: Canvas, p: Project, t: PlanTransform, o: Opts) {
         c.drawColor(o.background)
         if (o.grid) drawGrid(c, t, o)
+        if (o.ghost.isNotEmpty()) {
+            stroke.color = Palette.withAlpha(Palette.WALL, 45)
+            stroke.pathEffect = null
+            for (w in o.ghost) {
+                stroke.strokeWidth = maxOf(2f, w.thickness * t.scale)
+                c.drawLine(t.sx(w.a.x), t.sy(w.a.y), t.sx(w.b.x), t.sy(w.b.y), stroke)
+            }
+        }
         drawZones(c, p, t, o)
         drawRooms(c, p, t, o)
         drawFurniture(c, p, t, o)
@@ -342,6 +352,7 @@ class PlanPainter(private val dp: Float) {
                 "muret" -> 0xFFA89A86.toInt()
                 "haie" -> 0xFF4E7A3E.toInt()
                 "soutenement" -> 0xFF8E8A84.toInt()
+                "garde_corps" -> Palette.withAlpha(Palette.WINDOW, 220)
                 else -> Palette.WALL
             }
             c.drawPath(path, fill)

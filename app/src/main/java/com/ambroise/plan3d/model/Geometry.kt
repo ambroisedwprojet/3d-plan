@@ -156,6 +156,31 @@ object Geo {
         return out
     }
 
+    /**
+     * Polygone avec un trou (trémie d'escalier) : le trou est relié au contour par un pont,
+     * ce qui donne un polygone simple à trianguler. Renvoie (points, indices des triangles).
+     */
+    fun withHole(outer: List<Vec2>, hole: List<Vec2>): Pair<List<Vec2>, List<Int>> {
+        if (outer.size < 3 || hole.size < 3) return outer to triangulate(outer)
+        // orientations opposées
+        val o = if (polygonArea(outer) > 0f) outer else outer.reversed()
+        val h = if (polygonArea(hole) > 0f) hole.reversed() else hole
+        var bi = 0
+        var bj = 0
+        var bd = Float.MAX_VALUE
+        for (i in o.indices) for (j in h.indices) {
+            val d = o[i].dist(h[j])
+            if (d < bd) { bd = d; bi = i; bj = j }
+        }
+        val merged = ArrayList<Vec2>()
+        for (k in 0..bi) merged.add(o[k])
+        for (k in 0..h.size) merged.add(h[(bj + k) % h.size])
+        for (k in bi until o.size) merged.add(o[k])
+        // petit décalage du pont pour éviter les arêtes confondues
+        val idx = triangulate(merged)
+        return if (idx.size >= 3) merged to idx else outer to triangulate(outer)
+    }
+
     /** Décale un polygone vers l'extérieur de [dist] (pour poser des murs autour d'une surface scannée). */
     fun offsetPolygon(pts: List<Vec2>, dist: Float): List<Vec2> {
         val n = pts.size

@@ -125,6 +125,8 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
         opts.viewH = height
         opts.showFixtures = state.showFixtures
         opts.hidden = if (state.showFixtures) state.hiddenFixtures().keys else emptySet()
+        val pr = state.project
+        opts.ghost = if (pr.activeLevel > 0) pr.wallsOf(pr.activeLevel - 1) else emptyList()
         painter.draw(canvas, state.project, tr, opts)
         drawOverlay(canvas)
         painter.drawScaleBar(canvas, tr, 20f * dp, height - 22f * dp)

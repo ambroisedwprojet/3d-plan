@@ -1,4 +1,4 @@
-# Plan 3D — v0.8
+# Plan 3D — v0.9
 
 Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augmentée, dessiner son plan au S Pen, le voir en 3D en temps réel et réagencer les meubles.
 
@@ -16,6 +16,8 @@ Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augment�
 - **Meubles en pièces 3D** : 95 meubles paramétriques en 12 catégories (salon, chambre, cuisine, salle à manger, salle de bain, bureau, entrée et rangement, enfant, électroménager, éclairage, déco et plantes, extérieur), pièces carrées ou rondes, recalculées selon les dimensions. Déplacement au doigt en 2D comme en 3D, rotation, dos collé au mur automatiquement, couleurs, verrouillage, duplication, renommage.
 - **Catalogue** : recherche, favoris (appui long), récents, « Mes meubles », filtre de largeur maximale, style appliqué aux nouveaux meubles.
 - **Meuble depuis une photo produit** : on encadre le meuble, on prend un morceau de sa matière, l'appli reconnaît le type (hors ligne), propose ses couleurs ; on saisit les dimensions de la fiche produit.
+- **Étages** : rez-de-chaussée, étages et mezzanines (bouton 🏢 en haut) ; murs du contour recopiés à l'étage, niveau du dessous en filigrane sur le plan, dalles et trémies d'escalier en 3D, escaliers à la bonne hauteur, garde-corps vitrés, affichage des étages du dessus à la demande.
+- **Cahier des charges en PDF** (Exporter › Cahier des charges) : couverture avec vue 3D, plan coté de chaque niveau, pièces et surfaces, peinture et sols, mobilier, éléments techniques, palette, extérieur (quantités, budget, ensoleillement, démarches) et crédits des modèles 3D ; partage direct.
 - **Extérieur** : projet « Extérieur » avec terrain (limites, pente par coin, déblai/remblai), terrasses (bois, composite, dalles sur plots, carrelage, béton ; lames, lambourdes et plots comptés), piscines rectangulaires, rondes ou haricot (profondeur, plage, escalier, volume en litres), pelouses (semis, rouleau, synthétique), massifs, potager, allées (gravier en tonnes, dalles, pavés), bassins, dalles béton ; clôtures, murets, haies et murs de soutènement ; pergola, spa, abri, barbecue, cuisine d'été, carport, portail, éclairage et arrosage. Orientation du nord, soleil réel en 3D (mois et heure, lever/coucher), heures d'ensoleillement par zone, quantités et budget avec prix modifiables, rappels d'urbanisme indicatifs (à vérifier en mairie).
 - **Meuble depuis un plan coté** : on encadre les vues de face, de côté et de dessus d'une fiche produit (ou des photos sur fond clair) ; l'appli détecte les silhouettes en ignorant les cotes et les textes, on saisit les dimensions, et le meuble est reconstruit en 3D (intersection des silhouettes, découpé en pavés).
 - **Forme 3D d'un meuble au capteur de profondeur** : après avoir mesuré sa boîte au scan, on tourne autour du meuble ; les mesures de profondeur sculptent sa forme (approximative) avec ses couleurs.

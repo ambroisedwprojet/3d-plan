@@ -32,6 +32,12 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
     var wallsCut = false
         set(v) { field = v; rebuild() }
 
+    /** Affiche aussi les niveaux au-dessus du niveau actif. */
+    var allLevels = false
+        set(v) { field = v; rebuild() }
+
+    private fun levelY(): Float = state.project.level().elevation
+
     /** Vue de nuit : les lampes, plafonniers et spots éclairent la pièce. */
     var night: Boolean
         get() = renderer.night
@@ -91,7 +97,7 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
         val sel = state.selection
         val selId = if (sel is Selection.Furn) sel.id else -1L
         val fxSel = (sel as? Selection.FixtureSel)?.id ?: -1L
-        renderer.scene = SceneBuilder.build(state.project, wallsCut, cam.mode == Camera3D.Mode.WALK, selId, state.showFixtures, fxSel)
+        renderer.scene = SceneBuilder.build(state.project, wallsCut, cam.mode == Camera3D.Mode.WALK, selId, state.showFixtures, fxSel, allLevels)
         val pr = state.project
         if (pr.exterior) {
             val sun = com.ambroise.plan3d.model.Outdoor.sun(pr.latitude, pr.longitude, pr.sunMonth, 21, pr.sunHour)
@@ -110,6 +116,7 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
             cam.ez = start.y
             cam.wyaw = cam.yaw
             cam.wpitch = -5f
+            cam.eyeH = 1.6f + levelY()
         }
         if (m == Camera3D.Mode.TOP) cam.pitch = 89f
         if (m == Camera3D.Mode.ORBIT && cam.pitch > 80f) cam.pitch = 52f
@@ -165,7 +172,7 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
         val c = cos(r)
         val s = sin(r)
         val rx = o[0] - f.x
-        val ry = o[1] - (f.elevation + f.h / 2f)
+        val ry = o[1] - (levelY() + f.elevation + f.h / 2f)
         val rz = o[2] - f.y
         val lo = floatArrayOf(rx * c + rz * s, ry, -rx * s + rz * c)
         val ld = floatArrayOf(d[0] * c + d[2] * s, d[1], -d[0] * s + d[2] * c)
@@ -220,7 +227,7 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
                 val f = pick(e.x, e.y)
                 pickedOnDown = f
                 if (f != null && !f.locked) {
-                    val hit = floorHit(e.x, e.y, f.elevation)
+                    val hit = floorHit(e.x, e.y, levelY() + f.elevation)
                     if (hit != null) {
                         dragFurn = f
                         dragOffset = hit - f.center
@@ -248,7 +255,7 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
                     if (moved) {
                         val df = dragFurn
                         if (df != null) {
-                            val hit = floorHit(e.x, e.y, df.elevation)
+                            val hit = floorHit(e.x, e.y, levelY() + df.elevation)
                             if (hit != null) {
                                 if (!checkpointed) { state.checkpoint(); checkpointed = true }
                                 var c = hit - dragOffset

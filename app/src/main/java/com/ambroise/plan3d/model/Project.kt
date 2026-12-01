@@ -82,7 +82,22 @@ class Furniture(
     fun copy(newId: Long = id) = Furniture(newId, type, x, y, rotation, w, d, h, color, color2, locked, elevation, texture, texScale, name, model, texColor)
 }
 
+/**
+ * Niveau (rez-de-chaussée, étage, mezzanine) : altitude du sol et hauteur sous plafond.
+ * Les murs, ouvertures, meubles et éléments du niveau actif vivent dans les listes du projet ;
+ * ceux des autres niveaux sont rangés ici.
+ */
+class LevelData(var name: String, var elevation: Float, var height: Float) {
+    val walls = ArrayList<Wall>()
+    val openings = ArrayList<Opening>()
+    val furniture = ArrayList<Furniture>()
+    val fixtures = ArrayList<Fixture>()
+    val roomNames = HashMap<String, String>()
+}
+
 class Project(var id: String, var name: String) {
+    val levels = ArrayList<LevelData>()
+    var activeLevel = 0
     val walls = ArrayList<Wall>()
     val openings = ArrayList<Opening>()
     val furniture = ArrayList<Furniture>()
@@ -124,12 +139,62 @@ class Project(var id: String, var name: String) {
     fun furn(id: Long): Furniture? = furniture.firstOrNull { it.id == id }
     fun fixture(id: Long): Fixture? = fixtures.firstOrNull { it.id == id }
     fun zone(id: Long): Zone? = zones.firstOrNull { it.id == id }
+
+    fun ensureLevels() {
+        if (levels.isEmpty()) levels.add(LevelData("Rez-de-chaussée", 0f, wallHeight))
+        activeLevel = activeLevel.coerceIn(0, levels.size - 1)
+    }
+
+    fun level(i: Int = activeLevel): LevelData { ensureLevels(); return levels[i.coerceIn(0, levels.size - 1)] }
+    fun levelHeight(i: Int): Float = if (i == activeLevel) wallHeight else level(i).height
+    fun wallsOf(i: Int): List<Wall> = if (i == activeLevel) walls else level(i).walls
+    fun openingsOf(i: Int): List<Opening> = if (i == activeLevel) openings else level(i).openings
+    fun furnitureOf(i: Int): List<Furniture> = if (i == activeLevel) furniture else level(i).furniture
+    fun fixturesOf(i: Int): List<Fixture> = if (i == activeLevel) fixtures else level(i).fixtures
+    fun roomNamesOf(i: Int): Map<String, String> = if (i == activeLevel) roomNames else level(i).roomNames
+
+    /** Pièces d'un niveau (garde-corps compris, pour les mezzanines). */
+    fun roomsOf(i: Int): List<RoomDetector.Face> =
+        if (i == activeLevel) rooms() else RoomDetector.detect(level(i).walls.filter { it.kind == "mur" || it.kind == "garde_corps" })
+
+    /** Change de niveau actif : range le niveau courant, sort le nouveau. */
+    fun switchLevel(i: Int) {
+        ensureLevels()
+        if (i == activeLevel || i !in levels.indices) return
+        val cur = levels[activeLevel]
+        cur.walls.clear(); cur.walls.addAll(walls)
+        cur.openings.clear(); cur.openings.addAll(openings)
+        cur.furniture.clear(); cur.furniture.addAll(furniture)
+        cur.fixtures.clear(); cur.fixtures.addAll(fixtures)
+        cur.roomNames.clear(); cur.roomNames.putAll(roomNames)
+        cur.height = wallHeight
+        val nx = levels[i]
+        walls.clear(); walls.addAll(nx.walls); nx.walls.clear()
+        openings.clear(); openings.addAll(nx.openings); nx.openings.clear()
+        furniture.clear(); furniture.addAll(nx.furniture); nx.furniture.clear()
+        fixtures.clear(); fixtures.addAll(nx.fixtures); nx.fixtures.clear()
+        roomNames.clear(); roomNames.putAll(nx.roomNames); nx.roomNames.clear()
+        wallHeight = nx.height
+        activeLevel = i
+        revision++
+    }
+
+    /** Recalcule l'altitude des niveaux empilés (dalle de 20 cm), sauf les mezzanines (altitude libre). */
+    fun restack() {
+        ensureLevels()
+        var base = 0
+        for (i in 1 until levels.size) {
+            if (levels[i].name.startsWith("Mezzanine")) continue
+            levels[i].elevation = levels[base].elevation + levelHeight(base) + 0.2f
+            base = i
+        }
+    }
     val exterior: Boolean get() = kind == "exterieur"
 
     fun rooms(): List<RoomDetector.Face> {
         val cached = roomsCache
         if (cached != null && roomsRev == revision) return cached
-        val r = RoomDetector.detect(walls.filter { it.kind == "mur" })
+        val r = RoomDetector.detect(walls.filter { it.kind == "mur" || it.kind == "garde_corps" })
         roomsCache = r
         roomsRev = revision
         return r
@@ -158,6 +223,8 @@ class Project(var id: String, var name: String) {
         palette.clear(); palette.addAll(o.palette)
         roomNames.clear(); roomNames.putAll(o.roomNames)
         zones.clear(); zones.addAll(o.zones)
+        levels.clear(); levels.addAll(o.levels)
+        activeLevel = o.activeLevel
         prices.clear(); prices.putAll(o.prices)
         kind = o.kind
         north = o.north

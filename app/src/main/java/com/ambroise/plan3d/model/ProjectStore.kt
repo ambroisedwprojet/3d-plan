@@ -7,7 +7,7 @@ import java.io.File
 import java.util.UUID
 
 object ProjectJson {
-    fun toJson(p: Project): JSONObject {
+    fun toJson(p: Project, withLevels: Boolean = true): JSONObject {
         val o = JSONObject()
         o.put("format", 1)
         o.put("id", p.id)
@@ -119,10 +119,30 @@ object ProjectJson {
         val names = JSONObject()
         for ((k, v) in p.roomNames) names.put(k, v)
         o.put("roomNames", names)
+        if (withLevels) {
+            p.ensureLevels()
+            val lv = JSONArray()
+            p.levels.forEachIndexed { i, l ->
+                val lo = JSONObject()
+                lo.put("name", l.name)
+                lo.put("elev", l.elevation.toDouble())
+                lo.put("height", p.levelHeight(i).toDouble())
+                if (i != p.activeLevel) {
+                    val tmp = Project("tmp", "tmp")
+                    tmp.walls.addAll(l.walls); tmp.openings.addAll(l.openings); tmp.furniture.addAll(l.furniture)
+                    tmp.fixtures.addAll(l.fixtures); tmp.roomNames.putAll(l.roomNames)
+                    val tj = toJson(tmp, false)
+                    for (k in listOf("walls", "openings", "furniture", "fixtures", "roomNames")) lo.put(k, tj.opt(k))
+                }
+                lv.put(lo)
+            }
+            o.put("levels", lv)
+            o.put("activeLevel", p.activeLevel)
+        }
         return o
     }
 
-    fun fromJson(o: JSONObject): Project {
+    fun fromJson(o: JSONObject, withLevels: Boolean = true): Project {
         val p = Project(o.optString("id", UUID.randomUUID().toString()), o.optString("name", "Projet"))
         p.wallHeight = o.optDouble("wallHeight", 2.5).toFloat()
         p.wallColor = o.optInt("wallColor", p.wallColor)
@@ -267,6 +287,27 @@ object ProjectJson {
             }
         }
         p.nextId = maxOf(o.optLong("nextId", 1L), maxId + 1)
+        if (withLevels) {
+            val lv = o.optJSONArray("levels")
+            if (lv != null) {
+                for (i in 0 until lv.length()) {
+                    val lo = lv.getJSONObject(i)
+                    val l = LevelData(lo.optString("name", if (i == 0) "Rez-de-chaussée" else "Étage $i"), lo.optDouble("elev", 0.0).toFloat(), lo.optDouble("height", 2.5).toFloat())
+                    if (lo.has("walls")) {
+                        val src = JSONObject()
+                        for (k in listOf("walls", "openings", "furniture", "fixtures", "roomNames")) lo.opt(k)?.let { src.put(k, it) }
+                        val tmp = fromJson(src, false)
+                        l.walls.addAll(tmp.walls); l.openings.addAll(tmp.openings); l.furniture.addAll(tmp.furniture)
+                        l.fixtures.addAll(tmp.fixtures); l.roomNames.putAll(tmp.roomNames)
+                        p.nextId = maxOf(p.nextId, tmp.nextId)
+                    }
+                    p.levels.add(l)
+                }
+            }
+            p.activeLevel = o.optInt("activeLevel", 0)
+            p.ensureLevels()
+            p.wallHeight = p.levels[p.activeLevel].height.takeIf { lv != null } ?: p.wallHeight
+        }
         return p
     }
 }

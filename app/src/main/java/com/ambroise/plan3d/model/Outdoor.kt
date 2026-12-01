@@ -215,6 +215,7 @@ object Outdoor {
         w.kind == "muret" -> 0.8f
         w.kind == "haie" -> 1.8f
         w.kind == "soutenement" -> 1.0f
+        w.kind == "garde_corps" -> 1.0f
         else -> p.wallHeight
     }
 
@@ -364,7 +365,7 @@ object Outdoor {
         }
         if (only != null) return out
         // Clôtures, murets, haies, soutènements
-        val byKind = p.walls.filter { it.kind != "mur" }.groupBy { it.kind }
+        val byKind = p.walls.filter { it.kind != "mur" && it.kind != "garde_corps" }.groupBy { it.kind }
         for ((kind, ws) in byKind) {
             val len = ws.sumOf { it.length.toDouble() }.toFloat()
             val h = ws.map { wallHeight(p, it) }.average().toFloat()

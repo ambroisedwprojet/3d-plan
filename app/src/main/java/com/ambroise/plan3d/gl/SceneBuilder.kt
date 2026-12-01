@@ -229,11 +229,14 @@ object SceneBuilder {
         }
     }
 
-    fun build(p: Project, wallsCut: Boolean, ceiling: Boolean, selectedFurniture: Long, showFixtures: Boolean = true, selectedFixture: Long = -1L): SceneData {
+    /**
+     * Construit la scène. Les niveaux au-dessus du niveau actif sont masqués sauf si [allLevels].
+     */
+    fun build(p: Project, wallsCut: Boolean, ceiling: Boolean, selectedFurniture: Long, showFixtures: Boolean = true, selectedFixture: Long = -1L, allLevels: Boolean = false): SceneData {
         val boxes = ArrayList<Box3>()
         val meshes = ArrayList<MeshBatch>()
-        val H = p.wallHeight
-        val cutH = if (wallsCut) min(1.05f, H) else H
+        val lights = ArrayList<Float>()
+        val models = ArrayList<ModelInst>()
 
         // Sol extérieur (gazon pour un projet d'extérieur)
         val b = p.bounds()
@@ -248,28 +251,63 @@ object SceneBuilder {
         }
         buildZones(p, boxes, meshes)
 
+        p.ensureLevels()
+        for (li in p.levels.indices) {
+            if (li > p.activeLevel && !allLevels) continue
+            val active = li == p.activeLevel
+            buildLevel(p, li, boxes, meshes, lights, models,
+                wallsCut && active, ceiling && active, if (active) selectedFurniture else -1L, showFixtures, if (active) selectedFixture else -1L)
+        }
+
+        counter++
+        return SceneData(boxes, meshes, counter, lights.toFloatArray(), models)
+    }
+
+    /** Trémies : contours des escaliers du niveau du dessous qui montent jusqu'à ce niveau. */
+    private fun stairHoles(p: Project, li: Int): List<List<Vec2>> {
+        if (li == 0) return emptyList()
+        val below = li - 1
+        val y0 = p.level(below).elevation
+        val top = p.level(li).elevation
+        return p.furnitureOf(below).filter { it.type.startsWith("escalier") && y0 + it.elevation + it.h >= top - 0.3f }.map { it.corners() }
+    }
+
+    private fun buildLevel(
+        p: Project, li: Int, boxes: ArrayList<Box3>, meshes: ArrayList<MeshBatch>, lights: ArrayList<Float>, models: ArrayList<ModelInst>,
+        wallsCut: Boolean, ceiling: Boolean, selectedFurniture: Long, showFixtures: Boolean, selectedFixture: Long
+    ) {
+        val y0 = p.level(li).elevation
+        val H = p.levelHeight(li)
+        val cutH = if (wallsCut) min(1.05f, H) else H
+        val walls = p.wallsOf(li)
+        val openings = p.openingsOf(li)
+
         // Murs, découpés autour des portes et fenêtres
-        for (w in p.walls) {
+        for (w in walls) {
             val len = w.length
             if (len < 0.02f) continue
             val dir = w.dir
             val ang = Geo.deg(atan2(dir.y, dir.x))
+            if (w.kind == "garde_corps") {
+                railing(w, ang, y0, boxes)
+                continue
+            }
             if (w.kind != "mur") {
                 outdoorWall(p, w, ang, boxes)
                 continue
             }
-            val ops = p.openings.filter { it.wallId == w.id }.sortedBy { it.t }
+            val ops = openings.filter { it.wallId == w.id }.sortedBy { it.t }
             val ext = w.thickness / 2f
-            fun piece(s0: Float, s1: Float, y0: Float, y1: Float, color: Int, alpha: Float = 1f, thick: Float = w.thickness) {
-                if (s1 - s0 < 0.002f || y1 - y0 < 0.002f) return
+            fun piece(s0: Float, s1: Float, ya: Float, yb: Float, color: Int, alpha: Float = 1f, thick: Float = w.thickness) {
+                if (s1 - s0 < 0.002f || yb - ya < 0.002f) return
                 val mid = w.a + dir * ((s0 + s1) / 2f)
                 val isWall = color == p.wallColor && thick == w.thickness
                 val tex = if (isWall) p.wallTexture else null
                 boxes.add(Box3(
-                    box(mid.x, (y0 + y1) / 2f, mid.y, ang, s1 - s0, y1 - y0, thick), color, alpha, false,
+                    box(mid.x, y0 + (ya + yb) / 2f, mid.y, ang, s1 - s0, yb - ya, thick), color, alpha, false,
                     tex = tex, texScale = p.wallTexScale,
-                    size = if (tex != null) floatArrayOf(s1 - s0, y1 - y0, thick) else null,
-                    texOff = if (tex != null) floatArrayOf((s0 + s1) / 2f, (y0 + y1) / 2f, 0f) else null
+                    size = if (tex != null) floatArrayOf(s1 - s0, yb - ya, thick) else null,
+                    texOff = if (tex != null) floatArrayOf((s0 + s1) / 2f, y0 + (ya + yb) / 2f, 0f) else null
                 ))
             }
             var cursor = -ext
@@ -298,34 +336,52 @@ object SceneBuilder {
             piece(cursor, len + ext, 0f, cutH, p.wallColor)
         }
 
-        // Sols (et plafonds) de chaque pièce
+        // Sols (et plafonds) de chaque pièce ; dalle et trémies pour les étages
+        val holes = stairHoles(p, li)
         val floorData = ArrayList<Float>()
         val ceilData = ArrayList<Float>()
-        for (face in p.rooms()) {
-            val idx = Geo.triangulate(face.points)
+        val slabData = ArrayList<Float>()
+        for (face in p.roomsOf(li)) {
+            val hole = holes.firstOrNull { h -> h.all { Geo.pointInPolygon(it, face.points) } }
+            val (poly, idx) = if (hole != null) Geo.withHole(face.points, hole) else face.points to Geo.triangulate(face.points)
             for (i in idx) {
-                val q: Vec2 = face.points[i]
-                floorData.add(q.x); floorData.add(0.002f); floorData.add(q.y)
+                val q: Vec2 = poly[i]
+                floorData.add(q.x); floorData.add(y0 + 0.002f); floorData.add(q.y)
                 floorData.add(0f); floorData.add(1f); floorData.add(0f)
+                if (li > 0) {
+                    slabData.add(q.x); slabData.add(y0 - 0.2f); slabData.add(q.y)
+                    slabData.add(0f); slabData.add(-1f); slabData.add(0f)
+                }
                 if (ceiling) {
-                    ceilData.add(q.x); ceilData.add(H); ceilData.add(q.y)
+                    ceilData.add(q.x); ceilData.add(y0 + H); ceilData.add(q.y)
                     ceilData.add(0f); ceilData.add(-1f); ceilData.add(0f)
+                }
+            }
+            if (li > 0) {
+                // tranche de la dalle
+                for (i in face.points.indices) {
+                    val a = face.points[i]
+                    val c2 = face.points[(i + 1) % face.points.size]
+                    val e = (c2 - a).normalized()
+                    for (q in listOf(a to (y0 - 0.2f), c2 to (y0 - 0.2f), c2 to y0, a to (y0 - 0.2f), c2 to y0, a to y0)) {
+                        slabData.add(q.first.x); slabData.add(q.second); slabData.add(q.first.y)
+                        slabData.add(e.y); slabData.add(0f); slabData.add(-e.x)
+                    }
                 }
             }
         }
         if (floorData.isNotEmpty()) meshes.add(MeshBatch(p.floorColor, floorData.toFloatArray(), p.floorTexture, p.floorTexScale))
+        if (slabData.isNotEmpty()) meshes.add(MeshBatch(0xFFEDEBE6.toInt(), slabData.toFloatArray()))
         if (ceilData.isNotEmpty()) meshes.add(MeshBatch(0xFFF7F6F3.toInt(), ceilData.toFloatArray()))
 
         // Meubles, pièce par pièce
-        val lights = ArrayList<Float>()
-        val models = ArrayList<ModelInst>()
-        for (f in p.furniture) {
+        for (f in p.furnitureOf(li)) {
             val hl = f.id == selectedFurniture
             val mid = f.model
             if (mid != null && ModelStore.exists(mid)) {
                 val m = FloatArray(16)
                 Matrix.setIdentityM(m, 0)
-                Matrix.translateM(m, 0, f.x, f.elevation, f.y)
+                Matrix.translateM(m, 0, f.x, y0 + f.elevation, f.y)
                 Matrix.rotateM(m, 0, -f.rotation, 0f, 1f, 0f)
                 Matrix.scaleM(m, 0, f.w, f.h, f.d)
                 models.add(ModelInst(m, mid, hl, f.w, f.h, f.d))
@@ -334,24 +390,24 @@ object SceneBuilder {
             val lamp = FurnitureCatalog.lightOf(f)
             if (lamp != null) {
                 val q = f.localToPlan(lamp[0], lamp[2])
-                lights.add(q.x); lights.add(f.elevation + lamp[1]); lights.add(q.y)
+                lights.add(q.x); lights.add(y0 + f.elevation + lamp[1]); lights.add(q.y)
             }
             val lampColor = if (lamp != null) f.color2 else 0
             for (part in FurnitureCatalog.parts(f)) {
                 val pos = f.localToPlan(part.cx, part.cz)
                 boxes.add(Box3(
-                    box(pos.x, f.elevation + part.cy, pos.y, f.rotation + part.ry, part.sx, part.sy, part.sz), part.color, part.alpha, hl,
+                    box(pos.x, y0 + f.elevation + part.cy, pos.y, f.rotation + part.ry, part.sx, part.sy, part.sz), part.color, part.alpha, hl,
                     shape = part.shape, tex = part.tex, texScale = part.texScale,
                     size = if (part.tex != null) floatArrayOf(part.sx, part.sy, part.sz) else null,
                     emissive = lamp != null && part.color == lampColor,
-                    shadow = part.alpha > 0.99f && part.sy > 0.02f
+                    shadow = part.alpha > 0.99f && part.sy > 0.02f && li == 0
                 ))
             }
         }
 
         // Éléments techniques et muraux
         if (showFixtures) {
-            for (fx0 in p.fixtures) {
+            for (fx0 in p.fixturesOf(li)) {
                 val fx = fx0.copy()
                 when (fx.mount) {
                     Mount.CEILING -> fx.z = H - fx.h / 2f
@@ -361,17 +417,28 @@ object SceneBuilder {
                 if (wallsCut && fx.z - fx.h / 2f > cutH) continue
                 val hl = fx.id == selectedFixture
                 if (fx.type == "plafonnier" || fx.type == "spot") {
-                    lights.add(fx.x); lights.add(fx.z - fx.h / 2f - 0.05f); lights.add(fx.y)
+                    lights.add(fx.x); lights.add(y0 + fx.z - fx.h / 2f - 0.05f); lights.add(fx.y)
                 }
                 val glow = fx.type == "plafonnier" || fx.type == "spot"
                 for (part in FixtureCatalog.parts(fx)) {
                     val pos = fx.localToPlan(part.cx, part.cz)
-                    boxes.add(Box3(box(pos.x, fx.z + part.cy, pos.y, fx.rotation, part.sx, part.sy, part.sz), part.color, part.alpha, hl, emissive = glow))
+                    boxes.add(Box3(box(pos.x, y0 + fx.z + part.cy, pos.y, fx.rotation, part.sx, part.sy, part.sz), part.color, part.alpha, hl, emissive = glow))
                 }
             }
         }
+    }
 
-        counter++
-        return SceneData(boxes, meshes, counter, lights.toFloatArray(), models)
+    /** Garde-corps vitré (mezzanine, trémie) : poteaux, vitre et main courante. */
+    private fun railing(w: com.ambroise.plan3d.model.Wall, ang: Float, y0: Float, boxes: ArrayList<Box3>) {
+        val h = if (w.height > 0f) w.height else 1.0f
+        val len = w.length
+        val mid = (w.a + w.b) * 0.5f
+        val n = maxOf(1, kotlin.math.ceil(len / 1.2f).toInt())
+        for (k in 0..n) {
+            val q = w.a + (w.b - w.a) * (k.toFloat() / n)
+            boxes.add(Box3(box(q.x, y0 + h / 2f, q.y, ang, 0.04f, h, 0.04f), 0xFF34373B.toInt(), 1f, false))
+        }
+        boxes.add(Box3(box(mid.x, y0 + h - 0.02f, mid.y, ang, len, 0.04f, 0.06f), 0xFF34373B.toInt(), 1f, false))
+        boxes.add(Box3(box(mid.x, y0 + (h - 0.06f) / 2f + 0.03f, mid.y, ang, len, h - 0.1f, 0.015f), 0xFF9EC9DE.toInt(), 0.3f, false))
     }
 }

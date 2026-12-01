@@ -78,6 +78,8 @@ class EditorActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val saveTask = Runnable { store.save(state.project) }
     private lateinit var nightBtn: Button
+    private lateinit var levelBtn: Button
+    private lateinit var floorsBtn: Button
 
     // Catalogue
     private var catalogFilter = "Salon"
@@ -211,6 +213,9 @@ class EditorActivity : Activity() {
         }
         actions.addView(seg, Ui.lp(-2, dp(44)).apply { leftMargin = dp(14); rightMargin = dp(8) })
 
+        levelBtn = Ui.button(this, "", Ui.Style.DARK) { showLevelMenu(levelBtn) }
+        add(levelBtn)
+        refreshLevelButton()
         add(Ui.button(this, "✨  Inspirations", Ui.Style.DARK) { openInspirations() })
         add(Ui.button(this, "📷  Scanner", Ui.Style.PRIMARY) { startScan(ScanActivity.MODE_ROOM) })
         add(Ui.button(this, "📏  Mètre AR", Ui.Style.DARK) { startScan(ScanActivity.MODE_MEASURE) })
@@ -279,6 +284,12 @@ class EditorActivity : Activity() {
         }
         nightBtn.textSize = 13.5f
         ctrl.addView(nightBtn, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
+        floorsBtn = Ui.button(this, "🏢  Étages du dessus", Ui.Style.CHIP) {
+            scene.allLevels = !scene.allLevels
+            refreshCamButtons()
+        }
+        floorsBtn.textSize = 13.5f
+        ctrl.addView(floorsBtn, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
         val fit = Ui.button(this, "⤢  Recentrer", Ui.Style.CHIP) { scene.fitCamera() }
         fit.textSize = 13.5f
         ctrl.addView(fit, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
@@ -311,6 +322,10 @@ class EditorActivity : Activity() {
         for ((m, b) in camButtons) Ui.styleButton(b, if (scene.cam.mode == m) Ui.Style.CHIP_ON else Ui.Style.CHIP)
         Ui.styleButton(cutBtn, if (scene.wallsCut) Ui.Style.CHIP_ON else Ui.Style.CHIP)
         if (::layerBtn.isInitialized) Ui.styleButton(layerBtn, if (state.showFixtures) Ui.Style.CHIP_ON else Ui.Style.CHIP)
+        if (::floorsBtn.isInitialized) {
+            Ui.styleButton(floorsBtn, if (scene.allLevels) Ui.Style.CHIP_ON else Ui.Style.CHIP)
+            floorsBtn.visibility = if (state.project.levels.size > 1 && state.project.activeLevel < state.project.levels.size - 1) View.VISIBLE else View.GONE
+        }
         if (::nightBtn.isInitialized) {
             Ui.styleButton(nightBtn, if (scene.night) Ui.Style.CHIP_ON else Ui.Style.CHIP)
             nightBtn.text = if (scene.night) "☀️  Jour" else "🌙  Nuit"
@@ -421,7 +436,7 @@ class EditorActivity : Activity() {
 
         if (state.tool == Tool.WALL) {
             add(Ui.section(this, "Type de mur à tracer"))
-            val kinds = listOf("mur" to "🧱 Mur", "cloture" to "🚧 Clôture", "muret" to "🪨 Muret", "haie" to "🌲 Haie", "soutenement" to "⛰️ Soutènement")
+            val kinds = listOf("mur" to "🧱 Mur", "cloture" to "🚧 Clôture", "muret" to "🪨 Muret", "haie" to "🌲 Haie", "soutenement" to "⛰️ Soutènement", "garde_corps" to "🛡️ Garde-corps")
             kinds.chunked(3).forEach { row ->
                 addButtons(*row.map { (k, l) ->
                     Ui.button(this, l, if (state.wallKind == k) Ui.Style.CHIP_ON else Ui.Style.CHIP) { state.wallKind = k; rebuildPanel() }.apply { textSize = 13f }
@@ -710,6 +725,12 @@ class EditorActivity : Activity() {
     /** Crée le meuble à poser : depuis Mes meubles, ou du catalogue avec les couleurs du style choisi. */
     private fun makeFurniture(typeId: String, p: Vec2, newId: Long): Furniture? {
         UserLibrary.pushRecent(this, typeId)
+        val pr = state.project
+        if (typeId.startsWith("escalier") && pr.activeLevel + 1 < pr.levels.size) {
+            val t = FurnitureCatalog.byId(typeId)
+            val h = pr.levels[pr.activeLevel + 1].elevation - pr.level().elevation
+            return Furniture(newId, t.id, p.x, p.y, 0f, t.w, if (typeId == "escalier_droit") maxOf(t.d, h * 1.15f) else t.d, h, t.color, t.color2, false, 0f)
+        }
         if (typeId.startsWith("lib:")) {
             val item = UserLibrary.get(this, typeId.substring(4)) ?: return null
             return item.toFurniture(newId, p.x, p.y)
@@ -1211,14 +1232,14 @@ class EditorActivity : Activity() {
             edit { w.height = (v / 100f).coerceIn(0.1f, 8f) }
         }, 0)
         add(Ui.section(this, "Type"))
-        val kinds = listOf("mur" to "🧱 Mur", "cloture" to "🚧 Clôture", "muret" to "🪨 Muret", "haie" to "🌲 Haie", "soutenement" to "⛰️ Soutènement")
+        val kinds = listOf("mur" to "🧱 Mur", "cloture" to "🚧 Clôture", "muret" to "🪨 Muret", "haie" to "🌲 Haie", "soutenement" to "⛰️ Soutènement", "garde_corps" to "🛡️ Garde-corps")
         kinds.chunked(3).forEach { row ->
             addButtons(*row.map { (k, l) ->
                 Ui.button(this, l, if (w.kind == k) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
                     edit {
                         w.kind = k
                         w.height = 0f
-                        w.thickness = when (k) { "haie" -> 0.6f; "cloture" -> 0.05f; "muret", "soutenement" -> 0.2f; else -> 0.12f }
+                        w.thickness = when (k) { "haie" -> 0.6f; "cloture", "garde_corps" -> 0.05f; "muret", "soutenement" -> 0.2f; else -> 0.12f }
                     }
                     rebuildPanel()
                 }.apply { textSize = 13f }
@@ -1575,8 +1596,187 @@ class EditorActivity : Activity() {
         }
     }
 
+    private fun exportCahier() {
+        store.save(state.project)
+        Ui.toast(this, "Préparation du cahier des charges…")
+        val go = { shot: android.graphics.Bitmap? ->
+            Thread {
+                val uri = CahierExporter.export(this, state.project, shot)
+                handler.post {
+                    if (uri == null) Ui.toast(this, "Échec de l'export")
+                    else Ui.dialog(this).setTitle("Cahier des charges prêt")
+                        .setMessage("Enregistré dans Téléchargements › Plan3D.")
+                        .setPositiveButton("Partager") { _, _ ->
+                            val i = Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            startActivity(Intent.createChooser(i, "Partager le cahier des charges"))
+                        }
+                        .setNegativeButton("OK", null).show()
+                }
+            }.start()
+        }
+        if (sceneBox.visibility == View.VISIBLE) {
+            var done = false
+            scene.capture { b -> if (!done) { done = true; go(b) } }
+            handler.postDelayed({ if (!done) { done = true; go(null) } }, 2500)
+        } else go(null)
+    }
+
+    // ================================================================== niveaux
+
+    private fun refreshLevelButton() {
+        val p = state.project
+        p.ensureLevels()
+        levelBtn.text = "🏢  ${p.level().name}  ▾"
+    }
+
+    private fun showLevelMenu(anchor: View) {
+        val p = state.project
+        p.ensureLevels()
+        val m = PopupMenu(this, anchor)
+        p.levels.forEachIndexed { i, l -> m.menu.add(0, i, i, (if (i == p.activeLevel) "✓ " else "    ") + l.name) }
+        m.menu.add(1, 1000, 100, "➕  Ajouter un étage")
+        m.menu.add(1, 1001, 101, "➕  Ajouter une mezzanine")
+        m.menu.add(1, 1002, 102, "⚙️  Gérer les niveaux")
+        m.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1000 -> addLevel(false)
+                1001 -> addLevel(true)
+                1002 -> manageLevels()
+                else -> switchLevel(item.itemId)
+            }
+            true
+        }
+        m.show()
+    }
+
+    private fun switchLevel(i: Int) {
+        val p = state.project
+        if (i == p.activeLevel) return
+        store.save(p)
+        p.switchLevel(i)
+        state.select(Selection.None)
+        state.changed()
+        if (scene.cam.mode == Camera3D.Mode.WALK) scene.cam.eyeH = 1.6f + p.level().elevation
+        refreshLevelButton()
+        refreshCamButtons()
+        rebuildPanel()
+        Ui.toast(this, "Niveau : ${p.level().name}")
+    }
+
+    private fun addLevel(mezzanine: Boolean) {
+        val p = state.project
+        p.ensureLevels()
+        val nameField = Ui.edit(this).apply { setText(if (mezzanine) "Mezzanine" else "Étage ${p.levels.count { !it.name.startsWith("Mezzanine") }}") }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        col.addView(nameField)
+        var copyWalls = !mezzanine
+        var elev = p.level().elevation + 2.3f
+        var height = if (mezzanine) 2.2f else 2.5f
+        if (mezzanine) col.addView(Ui.numberField(this, "Hauteur du plancher", elev * 100f, "cm") { elev = it / 100f })
+        col.addView(Ui.numberField(this, "Hauteur sous plafond", height * 100f, "cm") { height = it / 100f })
+        if (!mezzanine) {
+            lateinit var cb: Button
+            cb = Ui.button(this, "📋  Recopier les murs extérieurs : oui", Ui.Style.CHIP_ON) {
+                copyWalls = !copyWalls
+                cb.text = if (copyWalls) "📋  Recopier les murs extérieurs : oui" else "📋  Recopier les murs extérieurs : non"
+                Ui.styleButton(cb, if (copyWalls) Ui.Style.CHIP_ON else Ui.Style.CHIP)
+            }
+            col.addView(cb, Ui.lp(-1, -2).apply { topMargin = dp(8) })
+        }
+        if (mezzanine) col.addView(Ui.text(this, "Trace ensuite le plancher avec l'outil Mur en type Garde-corps (ou des murs), puis pose un escalier au niveau du dessous.", 12.5f, Palette.TEXT_SOFT).apply { setPadding(0, dp(8), 0, 0) })
+        Ui.dialog(this).setTitle(if (mezzanine) "Nouvelle mezzanine" else "Nouvel étage").setView(col)
+            .setPositiveButton("Créer") { _, _ ->
+                currentFocus?.clearFocus()
+                state.checkpoint()
+                val nm = nameField.text.toString().trim().ifEmpty { "Étage" }
+                // murs à recopier : uniquement le contour (murs qui bordent l'extérieur)
+                val src = p.walls.filter { it.kind == "mur" }
+                val outer = if (copyWalls) outerWalls(src) else emptyList()
+                val l = com.ambroise.plan3d.model.LevelData(if (mezzanine && !nm.startsWith("Mezzanine")) "Mezzanine $nm" else nm, elev, height.coerceIn(1.8f, 6f))
+                for (w in outer) l.walls.add(com.ambroise.plan3d.model.Wall(p.newId(), w.a, w.b, w.thickness, "mur"))
+                if (mezzanine) {
+                    p.levels.add(p.activeLevel + 1, l)
+                } else {
+                    p.levels.add(l)
+                }
+                p.restack()
+                switchLevel(p.levels.indexOf(l))
+                state.changed()
+                rebuildToolbarIfNeeded()
+            }.setNegativeButton("Annuler", null).show()
+    }
+
+    /** Murs du contour : ceux qui ne bordent qu'une seule pièce. */
+    private fun outerWalls(walls: List<Wall>): List<Wall> {
+        val rooms = com.ambroise.plan3d.model.RoomDetector.detect(walls)
+        return walls.filter { w ->
+            val mid = (w.a + w.b) * 0.5f
+            val n = w.dir.perp() * 0.15f
+            val inA = rooms.any { Geo.pointInPolygon(mid + n, it.points) }
+            val inB = rooms.any { Geo.pointInPolygon(mid - n, it.points) }
+            inA != inB
+        }
+    }
+
+    private fun rebuildToolbarIfNeeded() { refreshCamButtons() }
+
+    private fun manageLevels() {
+        val p = state.project
+        p.ensureLevels()
+        val names = p.levels.mapIndexed { i, l -> "${l.name} · sol à ${Geo.length(l.elevation)} · ${Geo.length(p.levelHeight(i))} sous plafond" }.toTypedArray()
+        Ui.dialog(this).setTitle("Niveaux").setItems(names) { _, i ->
+            val l = p.levels[i]
+            val opts = arrayListOf("Renommer", "Hauteur sous plafond")
+            if (l.name.startsWith("Mezzanine")) opts.add("Hauteur du plancher")
+            if (i > 0) opts.add("Supprimer ce niveau")
+            Ui.dialog(this).setTitle(l.name).setItems(opts.toTypedArray()) { _, k ->
+                when (opts[k]) {
+                    "Renommer" -> {
+                        val input = Ui.edit(this).apply { setText(l.name); setSelectAllOnFocus(true) }
+                        Ui.dialog(this).setTitle("Nom du niveau").setView(framed(input))
+                            .setPositiveButton("OK") { _, _ -> edit { l.name = input.text.toString().trim().ifEmpty { l.name } }; refreshLevelButton() }
+                            .setNegativeButton("Annuler", null).show()
+                    }
+                    "Hauteur sous plafond", "Hauteur du plancher" -> {
+                        val isH = opts[k] == "Hauteur sous plafond"
+                        val input = Ui.edit(this).apply {
+                            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                            setText(Ui.fmt((if (isH) p.levelHeight(i) else l.elevation) * 100f))
+                            setSelectAllOnFocus(true)
+                        }
+                        Ui.dialog(this).setTitle(opts[k] + " (cm)").setView(framed(input))
+                            .setPositiveButton("OK") { _, _ ->
+                                val v = (input.text.toString().replace(',', '.').toFloatOrNull() ?: return@setPositiveButton) / 100f
+                                edit {
+                                    if (isH) { if (i == p.activeLevel) p.wallHeight = v.coerceIn(1.8f, 6f) else l.height = v.coerceIn(1.8f, 6f) }
+                                    else l.elevation = v.coerceIn(0.5f, 30f)
+                                    p.restack()
+                                }
+                                rebuildPanel()
+                            }.setNegativeButton("Annuler", null).show()
+                    }
+                    "Supprimer ce niveau" -> Ui.dialog(this).setTitle("Supprimer « ${l.name} » ?")
+                        .setMessage("Ses murs, meubles et éléments seront supprimés.")
+                        .setPositiveButton("Supprimer") { _, _ ->
+                            state.checkpoint()
+                            if (p.activeLevel == i) p.switchLevel(i - 1)
+                            p.levels.removeAt(i)
+                            if (p.activeLevel > i) p.activeLevel--
+                            p.restack()
+                            state.select(Selection.None)
+                            state.changed()
+                            refreshLevelButton()
+                            refreshCamButtons()
+                            rebuildPanel()
+                        }.setNegativeButton("Annuler", null).show()
+                }
+            }.show()
+        }.show()
+    }
+
     private fun showExportMenu(anchor: View) {
         val m = PopupMenu(this, anchor)
+        m.menu.add(0, 9, 0, "📘 Cahier des charges complet (PDF)")
         m.menu.add(0, 1, 0, "Plan en PDF")
         m.menu.add(0, 2, 1, "Plan en image (PNG)")
         m.menu.add(0, 3, 2, "Capture de la vue 3D")
@@ -1584,6 +1784,7 @@ class EditorActivity : Activity() {
         m.setOnMenuItemClickListener { item ->
             store.save(state.project)
             when (item.itemId) {
+                9 -> { exportCahier(); return@setOnMenuItemClickListener true }
                 1 -> done(Exporter.exportPdf(this, state.project))
                 2 -> done(Exporter.exportPng(this, state.project))
                 3 -> capture3D()
