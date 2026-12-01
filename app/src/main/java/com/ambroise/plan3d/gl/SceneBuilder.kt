@@ -9,6 +9,7 @@ import com.ambroise.plan3d.model.OpeningType
 import com.ambroise.plan3d.model.Part
 import com.ambroise.plan3d.model3d.ModelStore
 import com.ambroise.plan3d.model.Project
+import com.ambroise.plan3d.model.Outdoor
 import com.ambroise.plan3d.model.Vec2
 import kotlin.math.atan2
 import kotlin.math.max
@@ -59,20 +60,193 @@ object SceneBuilder {
         return m
     }
 
+    private fun outdoorWall(p: Project, w: com.ambroise.plan3d.model.Wall, ang: Float, boxes: ArrayList<Box3>) {
+        val h = Outdoor.wallHeight(p, w)
+        val len = w.length
+        val mid = (w.a + w.b) * 0.5f
+        when (w.kind) {
+            "cloture" -> {
+                val n = maxOf(1, kotlin.math.ceil(len / 2.5f).toInt())
+                for (k in 0..n) {
+                    val q = w.a + (w.b - w.a) * (k.toFloat() / n)
+                    boxes.add(Box3(box(q.x, h / 2f, q.y, ang, 0.08f, h, 0.08f), 0xFF34373B.toInt(), 1f, false, shadow = true))
+                }
+                for (k in 0 until n) {
+                    val q = w.a + (w.b - w.a) * ((k + 0.5f) / n)
+                    val seg = len / n - 0.08f
+                    // panneau à lames horizontales
+                    val slats = maxOf(3, (h / 0.18f).toInt())
+                    for (j in 0 until slats) {
+                        val y = 0.08f + (h - 0.12f) * (j + 0.5f) / slats
+                        boxes.add(Box3(box(q.x, y, q.y, ang, seg, (h - 0.12f) / slats * 0.8f, 0.03f), 0xFF4A4E53.toInt(), 1f, false, shadow = true))
+                    }
+                }
+            }
+            "muret" -> {
+                boxes.add(Box3(box(mid.x, (h - 0.05f) / 2f, mid.y, ang, len, h - 0.05f, w.thickness), 0xFFB9AE9E.toInt(), 1f, false,
+                    tex = "b:pierre", texScale = 1.2f, size = floatArrayOf(len, h - 0.05f, w.thickness), shadow = true))
+                boxes.add(Box3(box(mid.x, h - 0.025f, mid.y, ang, len + 0.04f, 0.05f, w.thickness + 0.06f), 0xFFE9E4DA.toInt(), 1f, false, shadow = true))
+            }
+            "haie" -> boxes.add(Box3(box(mid.x, h / 2f, mid.y, ang, len, h, w.thickness), 0xFF4F7F3F.toInt(), 1f, false,
+                tex = "b:herbe", texScale = 0.7f, size = floatArrayOf(len, h, w.thickness), shadow = true))
+            "soutenement" -> boxes.add(Box3(box(mid.x, h / 2f, mid.y, ang, len, h, w.thickness), 0xFFB5B2AC.toInt(), 1f, false,
+                tex = "b:beton", texScale = 1.5f, size = floatArrayOf(len, h, w.thickness), shadow = true))
+        }
+    }
+
+    /** Ajoute un prisme (polygone extrudé de y0 à y1) ; altitudes facultatives pour le dessus. */
+    private fun prism(pts: List<Vec2>, y0: Float, y1: Float, color: Int, tex: String?, scale: Float, meshes: ArrayList<MeshBatch>, alts: List<Float>? = null, sides: Boolean = true) {
+        if (pts.size < 3) return
+        val d = ArrayList<Float>()
+        fun v(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float) { d.add(x); d.add(y); d.add(z); d.add(nx); d.add(ny); d.add(nz) }
+        val idx = Geo.triangulate(pts)
+        for (i in idx) {
+            val q = pts[i]
+            v(q.x, y1 + (alts?.getOrNull(i) ?: 0f), q.y, 0f, 1f, 0f)
+        }
+        if (sides) {
+            for (i in pts.indices) {
+                val a = pts[i]
+                val bb = pts[(i + 1) % pts.size]
+                val e = (bb - a).normalized()
+                val nx = e.y
+                val nz = -e.x
+                val ta = y1 + (alts?.getOrNull(i) ?: 0f)
+                val tb = y1 + (alts?.getOrNull((i + 1) % pts.size) ?: 0f)
+                if (ta - y0 < 0.002f && tb - y0 < 0.002f) continue
+                v(a.x, y0, a.y, nx, 0f, nz); v(bb.x, y0, bb.y, nx, 0f, nz); v(bb.x, tb, bb.y, nx, 0f, nz)
+                v(a.x, y0, a.y, nx, 0f, nz); v(bb.x, tb, bb.y, nx, 0f, nz); v(a.x, ta, a.y, nx, 0f, nz)
+            }
+        }
+        meshes.add(MeshBatch(color, d.toFloatArray(), tex, scale))
+    }
+
+    private fun hash01(i: Int, seed: Int): Float {
+        var h = i * 374761393 + seed * 668265263
+        h = (h xor (h ushr 13)) * 1274126177
+        return ((h xor (h ushr 16)) and 0xFFFF) / 65535f
+    }
+
+    /** Zones d'extérieur : terrain, terrasses, piscines, pelouses, massifs, potagers, allées, bassins, dalles. */
+    private fun buildZones(p: Project, boxes: ArrayList<Box3>, meshes: ArrayList<MeshBatch>) {
+        for (z in p.zones) {
+            if (z.points.size < 3) continue
+            when (z.type) {
+                "terrain" -> {
+                    val sloped = z.alts.any { kotlin.math.abs(it) > 0.005f }
+                    prism(z.points, 0f, 0.004f, 0xFFA5C985.toInt(), "b:herbe", 2.0f, meshes, if (sloped) z.alts else null, sides = false)
+                    if (sloped) {
+                        // talus : bords du terrain en terre
+                        val d = ArrayList<Float>()
+                        for (i in z.points.indices) {
+                            val a = z.points[i]; val bb = z.points[(i + 1) % z.points.size]
+                            val ta = z.alt(i); val tb = z.alt((i + 1) % z.points.size)
+                            val e = (bb - a).normalized()
+                            for (q in floatArrayOf(a.x, 0f, a.y, bb.x, 0f, bb.y, bb.x, tb, bb.y, a.x, 0f, a.y, bb.x, tb, bb.y, a.x, ta, a.y).toList().chunked(3)) {
+                                d.add(q[0]); d.add(q[1]); d.add(q[2]); d.add(e.y); d.add(0f); d.add(-e.x)
+                            }
+                        }
+                        meshes.add(MeshBatch(0xFF8A6A4A.toInt(), d.toFloatArray(), "b:terre", 1.5f))
+                    }
+                }
+                "terrasse" -> {
+                    val (tex, col) = when (z.material) {
+                        "composite" -> "b:composite" to 0xFF7A6E66.toInt()
+                        "dalles" -> "b:dalles" to 0xFFD8C7A8.toInt()
+                        "carrelage" -> "b:carrelage" to 0xFFE6E0D6.toInt()
+                        "beton" -> "b:beton" to 0xFFD0CCC4.toInt()
+                        else -> "b:bois_terrasse" to 0xFF9A7452.toInt()
+                    }
+                    prism(z.points, 0f, maxOf(0.02f, z.height), col, tex, if (tex == "b:carrelage") 1.2f else 1.8f, meshes)
+                }
+                "piscine" -> {
+                    if (z.border > 0f) {
+                        val (tex, col) = when (z.material) {
+                            "bois" -> "b:bois_terrasse" to 0xFF9A7452.toInt()
+                            "composite" -> "b:composite" to 0xFF7A6E66.toInt()
+                            else -> "b:dalles" to 0xFFD8C7A8.toInt()
+                        }
+                        prism(Geo.offsetPolygon(z.points, z.border), 0f, 0.05f, col, tex, 1.2f, meshes)
+                    }
+                    prism(Geo.offsetPolygon(z.points, 0.3f), 0f, 0.065f, 0xFFF1EEE8.toInt(), null, 1f, meshes)
+                    prism(z.points, 0f, 0.07f, 0xFF4FA3C7.toInt(), "b:eau", 2.0f, meshes)
+                    if (z.stairs) {
+                        val bb = com.ambroise.plan3d.model.Bounds.of(z.points)
+                        if (bb != null) {
+                            val sw = minOf(1.6f, bb.width * 0.35f, bb.height * 0.6f)
+                            for (k in 0 until 3) {
+                                val x = bb.minX + 0.35f + k * 0.3f + 0.15f
+                                if (Geo.pointInPolygon(Vec2(x, bb.center.y), z.points)) {
+                                    boxes.add(Box3(box(x, 0.072f, bb.center.y, 0f, 0.28f, 0.004f, sw), 0xFFDDF2F8.toInt(), 0.55f, false))
+                                }
+                            }
+                        }
+                    }
+                }
+                "pelouse" -> prism(z.points, 0f, 0.012f, if (z.material == "synthetique") 0xFF7DBA55.toInt() else 0xFF9CC07A.toInt(), "b:herbe", 1.6f, meshes, sides = false)
+                "massif", "potager" -> {
+                    val pot = z.type == "potager"
+                    prism(z.points, 0f, if (pot) 0.15f else 0.06f, 0xFF6B4E35.toInt(), "b:terre", 1.2f, meshes)
+                    val bb = com.ambroise.plan3d.model.Bounds.of(z.points) ?: continue
+                    var n = 0
+                    var y = bb.minY + 0.25f
+                    var row = 0
+                    while (y < bb.maxY - 0.1f && n < 140) {
+                        var x = bb.minX + if (pot) 0.2f else (if (row % 2 == 0) 0.25f else 0.5f)
+                        while (x < bb.maxX - 0.1f && n < 140) {
+                            val jx = if (pot) 0f else (hash01(n, z.id.toInt()) - 0.5f) * 0.2f
+                            val jy = if (pot) 0f else (hash01(n, z.id.toInt() + 7) - 0.5f) * 0.2f
+                            val q = Vec2(x + jx, y + jy)
+                            if (Geo.pointInPolygon(q, z.points)) {
+                                val r = if (pot) 0.18f else 0.3f + hash01(n, 3) * 0.2f
+                                val hh = if (pot) 0.18f else 0.25f + hash01(n, 5) * 0.35f
+                                val col = if (pot) 0xFF5E8F45.toInt() else listOf(0xFF4E7A3E, 0xFF6A9A4A, 0xFFB8577A, 0xFFE0B040, 0xFF8E6FB8)[(hash01(n, 9) * 5).toInt().coerceIn(0, 4)].toInt()
+                                val base = if (pot) 0.15f else 0.06f
+                                boxes.add(Box3(box(q.x, base + hh / 2f, q.y, 0f, r, hh, r), col, 1f, false, shape = Part.CYL, shadow = true))
+                                n++
+                            }
+                            x += if (pot) 0.3f else 0.5f
+                        }
+                        y += if (pot) 0.4f else 0.45f
+                        row++
+                    }
+                }
+                "allee" -> {
+                    val (tex, col, sc) = when (z.material) {
+                        "dalles" -> Triple("b:dalles", 0xFFD8C7A8.toInt(), 1.2f)
+                        "paves" -> Triple("b:paves", 0xFFA8A49E.toInt(), 1.0f)
+                        "beton" -> Triple("b:beton", 0xFFC9C3B8.toInt(), 2.0f)
+                        else -> Triple("b:gravier", 0xFFD9D2C3.toInt(), 0.8f)
+                    }
+                    prism(z.points, 0f, 0.02f, col, tex, sc, meshes)
+                }
+                "bassin" -> {
+                    prism(Geo.offsetPolygon(z.points, 0.25f), 0f, 0.1f, 0xFFB9AE9E.toInt(), "b:pierre", 1.0f, meshes)
+                    prism(z.points, 0f, 0.105f, 0xFF3E7F98.toInt(), "b:eau", 1.5f, meshes, sides = false)
+                }
+                "dalle" -> prism(z.points, 0f, maxOf(0.02f, z.depth), 0xFFD0CCC4.toInt(), "b:beton", 2.0f, meshes)
+            }
+        }
+    }
+
     fun build(p: Project, wallsCut: Boolean, ceiling: Boolean, selectedFurniture: Long, showFixtures: Boolean = true, selectedFixture: Long = -1L): SceneData {
         val boxes = ArrayList<Box3>()
         val meshes = ArrayList<MeshBatch>()
         val H = p.wallHeight
         val cutH = if (wallsCut) min(1.05f, H) else H
 
-        // Sol extérieur
+        // Sol extérieur (gazon pour un projet d'extérieur)
         val b = p.bounds()
-        if (b != null) {
-            val c = b.center
-            boxes.add(Box3(box(c.x, -0.03f, c.y, 0f, b.width + 30f, 0.04f, b.height + 30f), 0xFFE7E3DC.toInt(), 1f, false))
+        val gc = b?.center ?: Vec2(0f, 0f)
+        val gw = (b?.width ?: 0f) + 30f
+        val gd = (b?.height ?: 0f) + 30f
+        if (p.exterior) {
+            boxes.add(Box3(box(gc.x, -0.03f, gc.y, 0f, gw, 0.04f, gd), 0xFF9CC07A.toInt(), 1f, false,
+                tex = "b:herbe", texScale = 2.5f, size = floatArrayOf(gw, 0.04f, gd)))
         } else {
-            boxes.add(Box3(box(0f, -0.03f, 0f, 0f, 30f, 0.04f, 30f), 0xFFE7E3DC.toInt(), 1f, false))
+            boxes.add(Box3(box(gc.x, -0.03f, gc.y, 0f, gw, 0.04f, gd), 0xFFE7E3DC.toInt(), 1f, false))
         }
+        buildZones(p, boxes, meshes)
 
         // Murs, découpés autour des portes et fenêtres
         for (w in p.walls) {
@@ -80,6 +254,10 @@ object SceneBuilder {
             if (len < 0.02f) continue
             val dir = w.dir
             val ang = Geo.deg(atan2(dir.y, dir.x))
+            if (w.kind != "mur") {
+                outdoorWall(p, w, ang, boxes)
+                continue
+            }
             val ops = p.openings.filter { it.wallId == w.id }.sortedBy { it.t }
             val ext = w.thickness / 2f
             fun piece(s0: Float, s1: Float, y0: Float, y1: Float, color: Int, alpha: Float = 1f, thick: Float = w.thickness) {

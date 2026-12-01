@@ -27,9 +27,32 @@ object ProjectJson {
                 put("ax", w.a.x.toDouble()); put("ay", w.a.y.toDouble())
                 put("bx", w.b.x.toDouble()); put("by", w.b.y.toDouble())
                 put("t", w.thickness.toDouble())
+                if (w.kind != "mur") put("kind", w.kind)
+                if (w.height > 0f) put("h", w.height.toDouble())
             })
         }
         o.put("walls", walls)
+        val zs = JSONArray()
+        for (z in p.zones) {
+            zs.put(JSONObject().apply {
+                put("id", z.id); put("type", z.type); put("mat", z.material)
+                put("depth", z.depth.toDouble()); put("height", z.height.toDouble()); put("shape", z.shape)
+                put("border", z.border.toDouble()); put("stairs", z.stairs)
+                if (z.name != null) put("name", z.name)
+                val pts = JSONArray()
+                for (q in z.points) { pts.put(q.x.toDouble()); pts.put(q.y.toDouble()) }
+                put("pts", pts)
+                if (z.alts.isNotEmpty()) { val al = JSONArray(); for (v in z.alts) al.put(v.toDouble()); put("alts", al) }
+            })
+        }
+        o.put("zones", zs)
+        o.put("kind", p.kind)
+        o.put("north", p.north.toDouble())
+        o.put("lat", p.latitude.toDouble())
+        o.put("lon", p.longitude.toDouble())
+        o.put("sunMonth", p.sunMonth)
+        o.put("sunHour", p.sunHour.toDouble())
+        if (p.prices.isNotEmpty()) o.put("prices", JSONObject().apply { for ((k, v) in p.prices) put(k, v.toDouble()) })
         val ops = JSONArray()
         for (op in p.openings) {
             ops.put(JSONObject().apply {
@@ -111,6 +134,28 @@ object ProjectJson {
         p.created = o.optLong("created", System.currentTimeMillis())
         p.modified = o.optLong("modified", p.created)
         var maxId = 0L
+        p.kind = o.optString("kind", "interieur")
+        p.north = o.optDouble("north", 0.0).toFloat()
+        p.latitude = o.optDouble("lat", 46.5).toFloat()
+        p.longitude = o.optDouble("lon", 2.5).toFloat()
+        p.sunMonth = o.optInt("sunMonth", 6)
+        p.sunHour = o.optDouble("sunHour", 15.0).toFloat()
+        o.optJSONObject("prices")?.let { pr -> val it = pr.keys(); while (it.hasNext()) { val k = it.next(); p.prices[k] = pr.optDouble(k, 0.0).toFloat() } }
+        val zs = o.optJSONArray("zones") ?: JSONArray()
+        for (i in 0 until zs.length()) {
+            val z = zs.getJSONObject(i)
+            val id = z.getLong("id")
+            maxId = maxOf(maxId, id)
+            val arr = z.optJSONArray("pts") ?: JSONArray()
+            val pts = ArrayList<Vec2>()
+            var k = 0
+            while (k + 1 < arr.length()) { pts.add(Vec2(arr.getDouble(k).toFloat(), arr.getDouble(k + 1).toFloat())); k += 2 }
+            val alts = ArrayList<Float>()
+            z.optJSONArray("alts")?.let { al -> for (j in 0 until al.length()) alts.add(al.getDouble(j).toFloat()) }
+            p.zones.add(Zone(id, z.optString("type", "terrasse"), pts, z.optString("mat", ""), z.optDouble("depth", 0.0).toFloat(),
+                z.optDouble("height", 0.0).toFloat(), z.optString("shape", "rect"), z.optDouble("border", 0.0).toFloat(),
+                z.optBoolean("stairs", false), if (z.has("name")) z.optString("name") else null, alts))
+        }
         val walls = o.optJSONArray("walls") ?: JSONArray()
         for (i in 0 until walls.length()) {
             val w = walls.getJSONObject(i)
@@ -121,7 +166,9 @@ object ProjectJson {
                     id,
                     Vec2(w.getDouble("ax").toFloat(), w.getDouble("ay").toFloat()),
                     Vec2(w.getDouble("bx").toFloat(), w.getDouble("by").toFloat()),
-                    w.optDouble("t", 0.12).toFloat()
+                    w.optDouble("t", 0.12).toFloat(),
+                    w.optString("kind", "mur"),
+                    w.optDouble("h", 0.0).toFloat()
                 )
             )
         }

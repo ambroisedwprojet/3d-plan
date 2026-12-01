@@ -139,8 +139,19 @@ class MainActivity : Activity() {
 
     private fun newProject(scan: Boolean) {
         val n = store.list().size + 1
-        val p = store.create(if (scan) "Pièce scannée $n" else "Projet $n")
-        open(p.id, scan)
+        if (scan) {
+            open(store.create("Pièce scannée $n").id, true)
+            return
+        }
+        Ui.dialog(this).setTitle("Nouveau projet")
+            .setItems(arrayOf("🏠  Intérieur — pièces, meubles, déco", "🌳  Extérieur — terrain, terrasse, piscine, jardin")) { _, which ->
+                val p = store.create(if (which == 1) "Jardin $n" else "Projet $n")
+                if (which == 1) {
+                    p.kind = "exterieur"
+                    store.save(p)
+                }
+                open(p.id, false)
+            }.show()
     }
 
     private fun projectMenu(p: Project) {

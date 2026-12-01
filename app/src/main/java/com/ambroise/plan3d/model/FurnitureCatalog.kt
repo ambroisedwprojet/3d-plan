@@ -178,6 +178,10 @@ object FurnitureCatalog {
         FurnitureType("portail", "Portail", "🚧", EXT, 3.5f, 0.12f, 1.5f, ANTHRACITE, c(0xFF2E2E2E)),
         FurnitureType("borne_lumineuse", "Borne lumineuse", "🏮", EXT, 0.15f, 0.15f, 0.65f, ANTHRACITE, c(0xFFFFF1C9)),
         FurnitureType("arroseur", "Arroseur", "💧", EXT, 0.2f, 0.2f, 0.15f, c(0xFF2F7D4F), WATER),
+        FurnitureType("goutte_a_goutte", "Goutte-à-goutte (2 m)", "💧", EXT, 2.0f, 0.05f, 0.02f, c(0xFF3A2E26), WATER, keywords = "arrosage tuyau"),
+        FurnitureType("spot_jardin", "Spot de jardin", "🔦", EXT, 0.12f, 0.12f, 0.18f, ANTHRACITE, c(0xFFFFF1C9), keywords = "éclairage lumière"),
+        FurnitureType("applique_ext", "Applique extérieure", "💡", EXT, 0.16f, 0.14f, 0.26f, ANTHRACITE, c(0xFFFFF1C9), 1.9f, keywords = "éclairage lumière mur"),
+        FurnitureType("robinet_ext", "Robinet extérieur", "🚰", EXT, 0.1f, 0.12f, 0.15f, CHROME, c(0xFF3A5E7A), 0.6f, keywords = "eau arrosage"),
         FurnitureType("trampoline", "Trampoline", "🤸", EXT, 3.0f, 3.0f, 2.5f, c(0xFF1E1E1E), c(0xFF2F6FB0))
     )
 
@@ -209,6 +213,8 @@ object FurnitureCatalog {
         "lampe_table" -> floatArrayOf(0f, f.h * 0.72f, 0f)
         "suspension" -> floatArrayOf(0f, f.h * 0.15f, 0f)
         "borne_lumineuse" -> floatArrayOf(0f, f.h - 0.07f, 0f)
+        "spot_jardin" -> floatArrayOf(0f, f.h + 0.3f, 0f)
+        "applique_ext" -> floatArrayOf(0f, f.h * 0.5f, f.d / 2f + 0.15f)
         else -> null
     }
 
@@ -880,6 +886,27 @@ object FurnitureCatalog {
                     cyl(0f, 0f, w, d, 0f, h - 0.12f, c1)
                     cyl(0f, 0f, w * 0.9f, d * 0.9f, h - 0.12f, h - 0.03f, c2, 0.9f)
                     cyl(0f, 0f, w, d, h - 0.03f, h, c1)
+                }
+                "goutte_a_goutte" -> {
+                    box(left, right, 0f, h, -d / 4f, d / 4f, c1)
+                    val n = max(2, (w / 0.3f).toInt())
+                    for (i in 0..n) cyl(left + i * w / n, 0f, 0.02f, 0.02f, 0f, h * 1.4f, c2)
+                }
+                "spot_jardin" -> {
+                    cyl(0f, 0f, 0.03f, 0.03f, 0f, h * 0.5f, c1)
+                    cyl(0f, 0f, w, d, h * 0.5f, h - 0.02f, c1)
+                    cyl(0f, 0f, w * 0.8f, d * 0.8f, h - 0.02f, h, c2)
+                }
+                "applique_ext" -> {
+                    box(left, right, 0f, h, back, back + 0.03f, c1)
+                    box(left + 0.02f, right - 0.02f, 0.04f, h - 0.04f, back + 0.03f, front, c2, 0.9f)
+                    box(left, right, h - 0.03f, h, back, front, c1)
+                }
+                "robinet_ext" -> {
+                    box(left + 0.02f, right - 0.02f, 0f, h * 0.5f, back, back + 0.02f, c2)
+                    cyl(0f, back + 0.06f, 0.04f, 0.04f, h * 0.3f, h * 0.5f, c1)
+                    box(-0.015f, 0.015f, h * 0.5f, h, back + 0.04f, back + 0.08f, c1)
+                    box(-0.04f, 0.04f, h - 0.02f, h, back + 0.03f, back + 0.09f, c(0xFFC0392B))
                 }
                 "arroseur" -> {
                     cyl(0f, 0f, w, d, 0f, h * 0.6f, c1)

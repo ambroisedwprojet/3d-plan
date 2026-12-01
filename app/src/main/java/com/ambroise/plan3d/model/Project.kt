@@ -6,10 +6,11 @@ import kotlin.math.sin
 
 enum class OpeningType { DOOR, WINDOW }
 
-class Wall(val id: Long, var a: Vec2, var b: Vec2, var thickness: Float = 0.12f) {
+/** Mur ; kind = mur, cloture, muret, haie ou soutenement (extérieur) ; height = 0 → hauteur du projet ou par défaut du type. */
+class Wall(val id: Long, var a: Vec2, var b: Vec2, var thickness: Float = 0.12f, var kind: String = "mur", var height: Float = 0f) {
     val length: Float get() = a.dist(b)
     val dir: Vec2 get() = (b - a).normalized()
-    fun copy() = Wall(id, a, b, thickness)
+    fun copy() = Wall(id, a, b, thickness, kind, height)
 }
 
 /** Porte ou fenêtre posée sur un mur. t = position du centre le long du mur (0..1). */
@@ -89,6 +90,16 @@ class Project(var id: String, var name: String) {
     val inspirations = ArrayList<Inspiration>()
     val palette = ArrayList<Int>()
     val roomNames = HashMap<String, String>()
+    val zones = ArrayList<Zone>()
+    val prices = HashMap<String, Float>()
+    /** "interieur" ou "exterieur". */
+    var kind = "interieur"
+    /** Angle du nord depuis le haut du plan, sens horaire (degrés). */
+    var north = 0f
+    var latitude = 46.5f
+    var longitude = 2.5f
+    var sunMonth = 6
+    var sunHour = 15f
     var wallHeight = 2.5f
     var wallColor = 0xFFF2EEE8.toInt()
     var floorColor = 0xFFC9A27E.toInt()
@@ -112,11 +123,13 @@ class Project(var id: String, var name: String) {
     fun opening(id: Long): Opening? = openings.firstOrNull { it.id == id }
     fun furn(id: Long): Furniture? = furniture.firstOrNull { it.id == id }
     fun fixture(id: Long): Fixture? = fixtures.firstOrNull { it.id == id }
+    fun zone(id: Long): Zone? = zones.firstOrNull { it.id == id }
+    val exterior: Boolean get() = kind == "exterieur"
 
     fun rooms(): List<RoomDetector.Face> {
         val cached = roomsCache
         if (cached != null && roomsRev == revision) return cached
-        val r = RoomDetector.detect(walls)
+        val r = RoomDetector.detect(walls.filter { it.kind == "mur" })
         roomsCache = r
         roomsRev = revision
         return r
@@ -129,6 +142,7 @@ class Project(var id: String, var name: String) {
         for (w in walls) { pts.add(w.a); pts.add(w.b) }
         for (f in furniture) pts.addAll(f.corners())
         for (f in fixtures) pts.add(f.pos)
+        for (z in zones) pts.addAll(if (z.type == "piscine" && z.border > 0f) Geo.offsetPolygon(z.points, z.border) else z.points)
         return Bounds.of(pts)
     }
 
@@ -143,6 +157,14 @@ class Project(var id: String, var name: String) {
         inspirations.clear(); inspirations.addAll(o.inspirations)
         palette.clear(); palette.addAll(o.palette)
         roomNames.clear(); roomNames.putAll(o.roomNames)
+        zones.clear(); zones.addAll(o.zones)
+        prices.clear(); prices.putAll(o.prices)
+        kind = o.kind
+        north = o.north
+        latitude = o.latitude
+        longitude = o.longitude
+        sunMonth = o.sunMonth
+        sunHour = o.sunHour
         wallHeight = o.wallHeight
         wallColor = o.wallColor
         floorColor = o.floorColor

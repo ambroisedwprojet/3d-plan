@@ -13,6 +13,9 @@ import com.ambroise.plan3d.model.Mount
 import com.ambroise.plan3d.model.Geo
 import com.ambroise.plan3d.model.OpeningType
 import com.ambroise.plan3d.model.Project
+import com.ambroise.plan3d.model.Zone
+import com.ambroise.plan3d.model.Outdoor
+import com.ambroise.plan3d.model.Bounds
 import com.ambroise.plan3d.model.Vec2
 import kotlin.math.atan2
 import kotlin.math.floor
@@ -47,12 +50,155 @@ class PlanPainter(private val dp: Float) {
     fun draw(c: Canvas, p: Project, t: PlanTransform, o: Opts) {
         c.drawColor(o.background)
         if (o.grid) drawGrid(c, t, o)
+        drawZones(c, p, t, o)
         drawRooms(c, p, t, o)
         drawFurniture(c, p, t, o)
         drawWalls(c, p, t, o)
         drawOpenings(c, p, t, o)
         if (o.showFixtures) drawFixtures(c, p, t, o)
         if (o.dimensions) drawDimensions(c, p, t)
+    }
+
+    private fun zoneColor(z: Zone): Int = when (z.type) {
+        "terrasse" -> when (z.material) { "composite" -> 0xFF8A7E74.toInt(); "dalles" -> 0xFFD6CCB8.toInt(); "carrelage" -> 0xFFD9D2C6.toInt(); "beton" -> 0xFFBDBAB4.toInt(); else -> 0xFFC49A6C.toInt() }
+        "allee" -> when (z.material) { "dalles" -> 0xFFD6CCB8.toInt(); "paves" -> 0xFFA8A49E.toInt(); "beton" -> 0xFFBDBAB4.toInt(); else -> 0xFFDCD3C2.toInt() }
+        "pelouse" -> if (z.material == "synthetique") 0xFF6FB04F.toInt() else 0xFF9CCB6E.toInt()
+        else -> Outdoor.zoneType(z.type).color
+    }
+
+    private fun polyPath(pts: List<Vec2>, t: PlanTransform) {
+        path.reset()
+        pts.forEachIndexed { i, q -> if (i == 0) path.moveTo(t.sx(q.x), t.sy(q.y)) else path.lineTo(t.sx(q.x), t.sy(q.y)) }
+        path.close()
+    }
+
+    /** Zones d'extérieur : terrain (pointillés), plages de piscine, puis zones ; poignées de la zone sélectionnée. */
+    private fun drawZones(c: Canvas, p: Project, t: PlanTransform, o: Opts) {
+        if (p.zones.isEmpty()) return
+        val sel = (o.selection as? Selection.ZoneSel)?.id
+        val ordered = p.zones.sortedBy { if (it.type == "terrain") 0 else 1 }
+        for (z in ordered) {
+            if (z.points.size < 3) continue
+            if (z.type == "piscine" && z.border > 0f) {
+                polyPath(Geo.offsetPolygon(z.points, z.border), t)
+                fill.color = when (z.material) { "bois" -> 0xFFC49A6C.toInt(); "composite" -> 0xFF8A7E74.toInt(); else -> 0xFFE3DACA.toInt() }
+                c.drawPath(path, fill)
+            }
+            polyPath(z.points, t)
+            fill.color = Palette.mix(zoneColor(z), Palette.PLAN_BG, if (z.type == "terrain") 0.35f else 0.05f)
+            c.drawPath(path, fill)
+            when (z.type) {
+                "terrain" -> {
+                    stroke.color = 0xFF5A7A3A.toInt()
+                    stroke.strokeWidth = 2f * dp
+                    stroke.pathEffect = DashPathEffect(floatArrayOf(14f * dp, 6f * dp, 3f * dp, 6f * dp), 0f)
+                    c.drawPath(path, stroke)
+                    stroke.pathEffect = null
+                }
+                "terrasse", "allee" -> if (z.material == "bois" || z.material == "composite") {
+                    // lames
+                    val b = Bounds.of(z.points)
+                    if (b != null && t.scale > 25f * dp) {
+                        c.save(); c.clipPath(path)
+                        stroke.color = 0x33000000; stroke.strokeWidth = 1f
+                        var y = b.minY
+                        while (y < b.maxY) { c.drawLine(t.sx(b.minX), t.sy(y), t.sx(b.maxX), t.sy(y), stroke); y += 0.15f }
+                        c.restore()
+                    }
+                }
+                "potager" -> {
+                    val b = Bounds.of(z.points)
+                    if (b != null) {
+                        c.save(); c.clipPath(path)
+                        stroke.color = 0x995E8C3A.toInt(); stroke.strokeWidth = maxOf(2f, 0.08f * t.scale)
+                        var x = b.minX + 0.2f
+                        while (x < b.maxX) { c.drawLine(t.sx(x), t.sy(b.minY), t.sx(x), t.sy(b.maxY), stroke); x += 0.4f }
+                        c.restore()
+                    }
+                }
+                "massif" -> {
+                    val b = Bounds.of(z.points)
+                    if (b != null) {
+                        fill.color = 0xFF5E8C3E.toInt()
+                        var k = 0
+                        var y = b.minY + 0.25f
+                        while (y < b.maxY && k < 400) {
+                            var x = b.minX + if ((k / 7) % 2 == 0) 0.2f else 0.45f
+                            while (x < b.maxX) {
+                                if (Geo.pointInPolygon(Vec2(x, y), z.points)) c.drawCircle(t.sx(x), t.sy(y), maxOf(2f * dp, 0.12f * t.scale), fill)
+                                x += 0.5f; k++
+                            }
+                            y += 0.45f
+                        }
+                    }
+                }
+            }
+            if (z.type != "terrain") {
+                stroke.color = 0x44000000
+                stroke.strokeWidth = maxOf(1f, 1f * dp)
+                c.drawPath(path, stroke)
+            }
+            // libellé
+            val cen = Geo.centroid(z.points)
+            text.color = if (z.type == "piscine" || z.type == "bassin") Color.WHITE else Palette.ROOM_TEXT
+            text.isFakeBoldText = true
+            text.textSize = 12.5f * dp
+            val zt = Outdoor.zoneType(z.type)
+            val title = "${zt.emoji} ${z.name ?: zt.label}"
+            val cy = if (z.type == "terrain") t.sy(z.points.minOf { it.y }) + 18f * dp else t.sy(cen.y)
+            val cx = if (z.type == "terrain") t.sx(z.points.minOf { it.x }) + 80f * dp else t.sx(cen.x)
+            c.drawText(title, cx, cy, text)
+            text.isFakeBoldText = false
+            text.textSize = 11f * dp
+            c.drawText(Geo.area(z.area) + if (z.type == "piscine") " · ${String.format(java.util.Locale.FRANCE, "%.1f", z.area * z.depth)} m³" else "", cx, cy + 14f * dp, text)
+            if (sel == z.id) {
+                stroke.color = Palette.ACCENT
+                stroke.strokeWidth = 2.5f * dp
+                stroke.pathEffect = DashPathEffect(floatArrayOf(8f * dp, 5f * dp), 0f)
+                polyPath(z.points, t)
+                c.drawPath(path, stroke)
+                stroke.pathEffect = null
+                if (z.shape == "rect" || z.type != "piscine") {
+                    for (i in z.points.indices) {
+                        val q = z.points[i]
+                        fill.color = Color.WHITE
+                        c.drawCircle(t.sx(q.x), t.sy(q.y), 8f * dp, fill)
+                        c.drawCircle(t.sx(q.x), t.sy(q.y), 8f * dp, stroke)
+                        val m = (q + z.points[(i + 1) % z.points.size]) * 0.5f
+                        fill.color = Palette.ACCENT_SOFT
+                        c.drawCircle(t.sx(m.x), t.sy(m.y), 5.5f * dp, fill)
+                        c.drawCircle(t.sx(m.x), t.sy(m.y), 5.5f * dp, stroke)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Rose des vents : flèche du nord. */
+    fun drawCompass(c: Canvas, north: Float, x: Float, y: Float) {
+        val r = 22f * dp
+        fill.color = Palette.withAlpha(Palette.PANEL, 225)
+        c.drawCircle(x, y, r + 8f * dp, fill)
+        stroke.color = Palette.LINE
+        stroke.strokeWidth = 1.5f * dp
+        stroke.pathEffect = null
+        c.drawCircle(x, y, r + 8f * dp, stroke)
+        c.save()
+        c.rotate(north, x, y)
+        path.reset()
+        path.moveTo(x, y - r); path.lineTo(x + 7f * dp, y + 4f * dp); path.lineTo(x, y); path.lineTo(x - 7f * dp, y + 4f * dp); path.close()
+        fill.color = Palette.DANGER
+        c.drawPath(path, fill)
+        path.reset()
+        path.moveTo(x, y + r); path.lineTo(x + 7f * dp, y - 4f * dp + 8f * dp); path.lineTo(x - 7f * dp, y + 4f * dp); path.close()
+        fill.color = Palette.TEXT_SOFT
+        c.drawPath(path, fill)
+        text.color = Palette.DANGER
+        text.isFakeBoldText = true
+        text.textSize = 11f * dp
+        c.drawText("N", x, y - r - 2f * dp, text)
+        text.isFakeBoldText = false
+        c.restore()
     }
 
     private fun drawGrid(c: Canvas, t: PlanTransform, o: Opts) {
@@ -191,8 +337,23 @@ class PlanPainter(private val dp: Float) {
             path.lineTo(t.sx(a2.x), t.sy(a2.y))
             path.close()
             val selected = sel is Selection.WallSel && sel.id == w.id
-            fill.color = if (selected) Palette.ACCENT else Palette.WALL
+            fill.color = if (selected) Palette.ACCENT else when (w.kind) {
+                "cloture" -> Palette.mix(Palette.WALL, Palette.PLAN_BG, 0.25f)
+                "muret" -> 0xFFA89A86.toInt()
+                "haie" -> 0xFF4E7A3E.toInt()
+                "soutenement" -> 0xFF8E8A84.toInt()
+                else -> Palette.WALL
+            }
             c.drawPath(path, fill)
+            if (w.kind == "cloture" && !selected) {
+                // poteaux tous les 2,5 m
+                fill.color = Palette.WALL
+                val n2 = (w.length / 2.5f).toInt() + 1
+                for (k in 0..n2) {
+                    val q = w.a + (w.b - w.a) * (k.toFloat() / n2)
+                    c.drawCircle(t.sx(q.x), t.sy(q.y), maxOf(2.5f * dp, 0.05f * t.scale), fill)
+                }
+            }
             val r = w.thickness / 2f * t.scale
             c.drawCircle(t.sx(w.a.x), t.sy(w.a.y), r, fill)
             c.drawCircle(t.sx(w.b.x), t.sy(w.b.y), r, fill)

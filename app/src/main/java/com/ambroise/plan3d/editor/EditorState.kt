@@ -14,6 +14,9 @@ import com.ambroise.plan3d.model.ProjectJson
 import com.ambroise.plan3d.model.RoomDetector
 import com.ambroise.plan3d.model.Vec2
 import com.ambroise.plan3d.model.Wall
+import com.ambroise.plan3d.model.Zone
+import com.ambroise.plan3d.model.Outdoor
+import com.ambroise.plan3d.model.Bounds
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -28,6 +31,7 @@ sealed class Selection {
     data class OpeningSel(val id: Long) : Selection()
     data class Room(val key: String) : Selection()
     data class FixtureSel(val id: Long) : Selection()
+    data class ZoneSel(val id: Long) : Selection()
 }
 
 enum class Tool(val label: String, val emoji: String) {
@@ -38,6 +42,7 @@ enum class Tool(val label: String, val emoji: String) {
     WINDOW("Fenêtre", "🪟"),
     FURNITURE("Meuble", "🛋️"),
     FIXTURE("Élément", "🔌"),
+    ZONE("Zone", "🌿"),
     ERASER("Gomme", "🧽"),
     MEASURE("Mesure", "📏")
 }
@@ -115,12 +120,42 @@ class EditorState(val project: Project) {
             is Selection.OpeningSel -> project.opening(s.id) != null
             is Selection.Room -> project.rooms().any { it.key == s.key }
             is Selection.FixtureSel -> project.fixture(s.id) != null
+            is Selection.ZoneSel -> project.zone(s.id) != null
             Selection.None -> true
         }
         if (!ok) select(Selection.None)
     }
 
     fun selectedFurniture(): Furniture? = (selection as? Selection.Furn)?.let { project.furn(it.id) }
+    fun selectedZone(): Zone? = (selection as? Selection.ZoneSel)?.let { project.zone(it.id) }
+
+    /** Type de zone à tracer avec l'outil Zone. */
+    var pendingZone = "terrasse"
+
+    /** Type des nouveaux murs (mur, clôture, muret, haie, soutènement). */
+    var wallKind = "mur"
+
+    /** Ajoute une zone rectangulaire (ou ronde / haricot pour une piscine) entre a et b. */
+    fun addZone(a: Vec2, b: Vec2): Zone {
+        val z = Zone(project.newId(), pendingZone, Outdoor.shapePoints("rect", a, b))
+        Outdoor.defaults(z)
+        if (z.type == "terrain") {
+            project.zones.removeAll { it.type == "terrain" }
+            project.zones.add(0, z)
+        } else project.zones.add(z)
+        return z
+    }
+
+    /** Zone sous le point (la plus petite qui le contient). */
+    fun hitZone(p: Vec2): Zone? = project.zones.filter { Geo.pointInPolygon(p, it.points) }.minByOrNull { it.area }
+
+    fun setZoneShape(z: Zone, shape: String) {
+        val b = Bounds.of(z.points) ?: return
+        z.shape = shape
+        z.points.clear()
+        z.points.addAll(Outdoor.shapePoints(shape, Vec2(b.minX, b.minY), Vec2(b.maxX, b.maxY)))
+        z.alts.clear()
+    }
     fun selectedWall(): Wall? = (selection as? Selection.WallSel)?.let { project.wall(it.id) }
     fun selectedOpening(): Opening? = (selection as? Selection.OpeningSel)?.let { project.opening(it.id) }
     fun selectedFixture(): Fixture? = (selection as? Selection.FixtureSel)?.let { project.fixture(it.id) }
@@ -204,7 +239,7 @@ class EditorState(val project: Project) {
             val dup = project.walls.any {
                 (it.a.dist(a) < 0.02f && it.b.dist(b) < 0.02f) || (it.a.dist(b) < 0.02f && it.b.dist(a) < 0.02f)
             }
-            if (!dup) project.walls.add(Wall(project.newId(), a, b, thickness))
+            if (!dup) project.walls.add(Wall(project.newId(), a, b, if (wallKind == "haie") 0.6f else if (wallKind == "cloture") 0.05f else if (wallKind == "muret" || wallKind == "soutenement") 0.2f else thickness, wallKind))
         }
     }
 
@@ -215,7 +250,7 @@ class EditorState(val project: Project) {
             val oldB = w.b
             val len = w.a.dist(oldB)
             val split = Geo.projectT(p, w.a, oldB) * len
-            val w2 = Wall(project.newId(), p, oldB, w.thickness)
+            val w2 = Wall(project.newId(), p, oldB, w.thickness, w.kind, w.height)
             w.b = p
             project.walls.add(w2)
             for (o in project.openings.filter { it.wallId == w.id }) {
@@ -385,6 +420,7 @@ class EditorState(val project: Project) {
         hitFurniture(p)?.let { f -> project.furniture.remove(f); return true }
         hitOpening(p, tol)?.let { o -> project.openings.remove(o); return true }
         hitWall(p, tol)?.let { w -> deleteWall(w.id); return true }
+        hitZone(p)?.takeIf { it.type != "terrain" }?.let { z -> project.zones.remove(z); return true }
         return false
     }
 

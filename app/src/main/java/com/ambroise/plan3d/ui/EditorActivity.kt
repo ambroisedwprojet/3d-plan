@@ -101,6 +101,10 @@ class EditorActivity : Activity() {
         val project = (if (id != null) store.load(id) else null) ?: store.create("Nouveau projet")
         state = EditorState(project)
         state.setTool(if (project.walls.isEmpty()) Tool.ROOM else Tool.SELECT)
+        if (project.exterior) {
+            state.wallKind = "cloture"
+            if (project.zones.isEmpty()) { state.pendingZone = "terrain"; state.setTool(Tool.ZONE) }
+        }
         state.furnitureFactory = { typeId, p, newId -> makeFurniture(typeId, p, newId) }
 
         val root = LinearLayout(this).apply {
@@ -223,6 +227,8 @@ class EditorActivity : Activity() {
             setPadding(dp(6), dp(10), dp(6), dp(10))
         }
         for (t in Tool.values()) {
+            if (t == Tool.ZONE && !state.project.exterior && state.project.zones.isEmpty()) continue
+            if ((t == Tool.DOOR || t == Tool.WINDOW || t == Tool.FIXTURE) && state.project.exterior && state.project.walls.none { it.kind == "mur" }) continue
             val b = Ui.button(this, "${t.emoji}\n${t.label}", Ui.Style.TOOL) { state.setTool(t) }
             b.textSize = 12.5f
             b.gravity = Gravity.CENTER
@@ -376,7 +382,12 @@ class EditorActivity : Activity() {
                 val fx = state.project.fixture(s.id)
                 if (fx != null) fixturePanel(fx) else projectPanel()
             }
+            is Selection.ZoneSel -> {
+                val z = state.project.zone(s.id)
+                if (z != null) zonePanel(z) else projectPanel()
+            }
             Selection.None -> when (state.tool) {
+                Tool.ZONE -> zoneCatalogPanel()
                 Tool.FURNITURE -> catalogPanel()
                 Tool.FIXTURE -> fixtureCatalogPanel()
                 else -> projectPanel()
@@ -394,6 +405,7 @@ class EditorActivity : Activity() {
         Tool.ERASER -> "Passe le S Pen sur un meuble, une ouverture ou un mur pour l'effacer. Astuce : le bouton du S Pen maintenu sert aussi de gomme."
         Tool.MEASURE -> "Trace un trait pour mesurer une distance sur le plan."
         Tool.FIXTURE -> "Choisis un élément (prise, radiateur…), puis touche le plan près du mur : il se colle tout seul contre la face du mur."
+        Tool.ZONE -> "Choisis le type de zone, puis glisse le S Pen en diagonale pour la tracer. Ensuite, déplace ses sommets, ou tire les petites pastilles pour ajouter des angles."
     }
 
     private fun projectPanel() {
@@ -406,6 +418,27 @@ class EditorActivity : Activity() {
             Ui.button(this, "📷  Scanner", Ui.Style.PRIMARY) { startScan(ScanActivity.MODE_ROOM) }
         )
         addButtons(Ui.button(this, "🛋️  Scanner des meubles") { startScan(ScanActivity.MODE_ROOM, furnitureOnly = true) })
+
+        if (state.tool == Tool.WALL) {
+            add(Ui.section(this, "Type de mur à tracer"))
+            val kinds = listOf("mur" to "🧱 Mur", "cloture" to "🚧 Clôture", "muret" to "🪨 Muret", "haie" to "🌲 Haie", "soutenement" to "⛰️ Soutènement")
+            kinds.chunked(3).forEach { row ->
+                addButtons(*row.map { (k, l) ->
+                    Ui.button(this, l, if (state.wallKind == k) Ui.Style.CHIP_ON else Ui.Style.CHIP) { state.wallKind = k; rebuildPanel() }.apply { textSize = 13f }
+                }.toTypedArray())
+            }
+        }
+
+        add(Ui.section(this, "Type de projet"))
+        addButtons(
+            Ui.button(this, "🏠  Intérieur", if (!state.project.exterior) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                if (state.project.exterior) { edit { state.project.kind = "interieur" }; store.save(state.project); recreate() }
+            },
+            Ui.button(this, "🌳  Extérieur", if (state.project.exterior) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                if (!state.project.exterior) { edit { state.project.kind = "exterieur" }; store.save(state.project); recreate() }
+            }
+        )
+        if (state.project.exterior || state.project.zones.isNotEmpty()) outdoorSections()
 
         add(Ui.section(this, "Réglages"))
         add(Ui.numberField(this, "Hauteur sous plafond", state.project.wallHeight * 100f, "cm") { v ->
@@ -856,6 +889,223 @@ class EditorActivity : Activity() {
             }.setNegativeButton("Annuler", null).show()
     }
 
+    // ================================================================== extérieur
+
+    private fun zoneCatalogPanel() {
+        add(Ui.section(this, "🌿  Zones d'extérieur"), 0)
+        add(Ui.tip(this, toolTip()), 0)
+        if (state.project.zones.none { it.type == "terrain" }) add(Ui.text(this, "Conseil : commence par le Terrain, pour ses limites et sa surface.", 13f, Palette.TEXT_SOFT), 8)
+        com.ambroise.plan3d.model.Outdoor.zoneTypes.chunked(2).forEach { row ->
+            val bs = row.map { zt ->
+                Ui.button(this, "${zt.emoji}  ${zt.label}", if (state.pendingZone == zt.id) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                    state.pendingZone = zt.id
+                    rebuildPanel()
+                }.apply { textSize = 13.5f; gravity = Gravity.START or Gravity.CENTER_VERTICAL }
+            }.toMutableList()
+            if (bs.size == 1) bs.add(Ui.button(this, "", Ui.Style.CHIP) {}.apply { visibility = View.INVISIBLE })
+            addButtons(*bs.toTypedArray())
+        }
+        add(Ui.text(this, com.ambroise.plan3d.model.Outdoor.zoneType(state.pendingZone).tip, 13f, Palette.TEXT_SOFT), 10)
+        add(Ui.section(this, "Clôtures, murets, haies"))
+        add(Ui.text(this, "Avec l'outil Mur : choisis le type dans le panneau, puis trace-les comme des murs.", 13f, Palette.TEXT_SOFT), 0)
+        addButtons(Ui.button(this, "🚧  Tracer une clôture") { state.wallKind = "cloture"; state.setTool(Tool.WALL) })
+        add(Ui.section(this, "Équipements"))
+        add(Ui.text(this, "Pergola, spa, abri, barbecue, cuisine d'été, carport, portail, arbres, éclairage et arrosage : dans le catalogue, catégorie Extérieur.", 13f, Palette.TEXT_SOFT), 0)
+        addButtons(Ui.button(this, "🛋️  Catalogue Extérieur") { catalogFilter = "Extérieur"; catalogQuery = ""; state.setTool(Tool.FURNITURE) })
+    }
+
+    private fun zonePanel(z: com.ambroise.plan3d.model.Zone) {
+        val O = com.ambroise.plan3d.model.Outdoor
+        val zt = O.zoneType(z.type)
+        add(Ui.section(this, "${zt.emoji}  ${z.name ?: zt.label}"), 0)
+        add(Ui.text(this, "Surface ${Geo.area(z.area)} · périmètre ${String.format(Locale.FRANCE, "%.1f m", z.perimeter)}", 14f, Palette.TEXT), 0)
+        // type
+        add(Ui.section(this, "Type"))
+        O.zoneTypes.chunked(3).forEach { row ->
+            addButtons(*row.map { t ->
+                Ui.button(this, "${t.emoji} ${t.label}", if (t.id == z.type) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                    edit { z.type = t.id; z.material = ""; O.defaults(z) }
+                    rebuildPanel()
+                }.apply { textSize = 12.5f }
+            }.toTypedArray())
+        }
+        if (zt.materials.isNotEmpty()) {
+            add(Ui.section(this, if (z.type == "piscine") "Plage" else "Matériau"))
+            zt.materials.chunked(3).forEach { row ->
+                addButtons(*row.map { (k, l) ->
+                    Ui.button(this, l, if (z.material == k) Ui.Style.CHIP_ON else Ui.Style.CHIP) { edit { z.material = k }; rebuildPanel() }.apply { textSize = 13f }
+                }.toTypedArray())
+            }
+        }
+        when (z.type) {
+            "terrasse" -> add(Ui.numberField(this, "Hauteur", z.height * 100f, "cm") { v -> edit { z.height = (v / 100f).coerceIn(0f, 3f) } }, 8)
+            "piscine" -> {
+                add(Ui.section(this, "Forme"))
+                addButtons(*listOf("rect" to "▭ Rectangle", "ronde" to "◯ Ronde", "haricot" to "🫘 Haricot").map { (k, l) ->
+                    Ui.button(this, l, if (z.shape == k) Ui.Style.CHIP_ON else Ui.Style.CHIP) { edit { state.setZoneShape(z, k) }; rebuildPanel() }.apply { textSize = 13f }
+                }.toTypedArray())
+                add(Ui.numberField(this, "Profondeur moyenne", z.depth * 100f, "cm") { v -> edit { z.depth = (v / 100f).coerceIn(0.3f, 4f) } }, 8)
+                add(Ui.numberField(this, "Largeur de la plage", z.border * 100f, "cm") { v -> edit { z.border = (v / 100f).coerceIn(0f, 6f) } }, 0)
+                addButtons(Ui.button(this, if (z.stairs) "🪜  Escalier : oui" else "🪜  Escalier : non", if (z.stairs) Ui.Style.CHIP_ON else Ui.Style.CHIP) { edit { z.stairs = !z.stairs }; rebuildPanel() })
+                val vol = z.area * z.depth
+                add(Ui.tip(this, "💧 Volume d'eau : ${String.format(Locale.FRANCE, "%.1f", vol)} m³, soit ${String.format(Locale.FRANCE, "%,d", (vol * 1000f).toInt())} litres."), 8)
+            }
+            "bassin" -> add(Ui.numberField(this, "Profondeur", z.depth * 100f, "cm") { v -> edit { z.depth = (v / 100f).coerceIn(0.1f, 3f) } }, 8)
+            "dalle" -> add(Ui.numberField(this, "Épaisseur", z.depth * 100f, "cm") { v -> edit { z.depth = (v / 100f).coerceIn(0.05f, 0.5f) } }, 8)
+            "terrain" -> {
+                add(Ui.section(this, "Pente : altitude de chaque coin"))
+                add(Ui.text(this, "0 = niveau de la maison et des terrasses. Positif = plus haut.", 12.5f, Palette.TEXT_SOFT), 0)
+                while (z.alts.size < z.points.size) z.alts.add(0f)
+                while (z.alts.size > z.points.size) z.alts.removeAt(z.alts.size - 1)
+                for (i in z.points.indices) {
+                    add(Ui.numberField(this, "Coin ${i + 1}", z.alts[i] * 100f, "cm") { v -> edit { z.alts[i] = (v / 100f).coerceIn(-20f, 20f) } }, 0)
+                }
+                if (z.alts.any { kotlin.math.abs(it) > 0.005f }) {
+                    val (cut, fill) = O.earthworks(z)
+                    add(Ui.tip(this, "Terrassement pour tout mettre à niveau 0 : ${String.format(Locale.FRANCE, "%.1f", cut)} m³ à enlever, ${String.format(Locale.FRANCE, "%.1f", fill)} m³ à apporter. Pense aux murs de soutènement (outil Mur › Soutènement) le long des talus."), 8)
+                }
+            }
+        }
+        if (z.type != "terrain") {
+            val cen = Geo.centroid(z.points)
+            val june = O.sunHours(state.project, cen, 6)
+            val dec = O.sunHours(state.project, cen, 12)
+            val mar = O.sunHours(state.project, cen, 3)
+            add(Ui.section(this, "Ensoleillement au centre de la zone"))
+            add(Ui.text(this, "☀️ 21 juin : ${O.hhmm(june)}  ·  21 mars : ${O.hhmm(mar)}  ·  21 décembre : ${O.hhmm(dec)} de soleil direct", 13.5f, Palette.TEXT), 0)
+            add(Ui.text(this, "Selon l'orientation du nord, les murs, haies, arbres et abris du projet.", 12.5f, Palette.TEXT_SOFT), 2)
+        }
+        val q = O.quantities(state.project, z)
+        if (q.isNotEmpty()) {
+            add(Ui.section(this, "Quantités"))
+            add(Ui.text(this, q.joinToString("\n") { l -> "• ${l.label} : ${fmtQty(l.qty, l.unit)}" + if (l.unitPrice > 0f) "  ≈ ${euros(l.total)}" else "" }, 13.5f, Palette.TEXT), 0)
+        }
+        add(Ui.section(this, "Actions"))
+        addButtons(
+            Ui.button(this, "✏️  Renommer") {
+                val input = Ui.edit(this).apply { setText(z.name ?: zt.label); setSelectAllOnFocus(true) }
+                Ui.dialog(this).setTitle("Nom de la zone").setView(framed(input))
+                    .setPositiveButton("OK") { _, _ -> edit { z.name = input.text.toString().trim().ifEmpty { null } }; rebuildPanel() }
+                    .setNegativeButton("Annuler", null).show()
+            },
+            Ui.button(this, "🗑  Supprimer", Ui.Style.DANGER) {
+                edit { state.project.zones.remove(z) }
+                state.select(Selection.None)
+            }
+        )
+        add(Ui.tip(this, "Glisse les pastilles blanches pour déplacer les angles, les petites pastilles pour en ajouter. Glisse l'intérieur de la zone pour la déplacer."), 10)
+    }
+
+    private fun fmtQty(v: Float, unit: String): String = when (unit) {
+        "u", "sacs" -> "${kotlin.math.ceil(v).toInt()} $unit".replace(" u", "")
+        "L" -> String.format(Locale.FRANCE, "%,d L", v.toInt())
+        else -> String.format(Locale.FRANCE, "%.1f %s", v, unit)
+    }
+
+    private fun euros(v: Float): String = String.format(Locale.FRANCE, "%,d €", v.toInt())
+
+    /** Sections du panneau projet pour l'extérieur : orientation, soleil, quantités, budget, démarches. */
+    private fun outdoorSections() {
+        val O = com.ambroise.plan3d.model.Outdoor
+        val p = state.project
+        add(Ui.section(this, "Orientation"))
+        add(Ui.numberField(this, "Nord (0° = en haut du plan)", p.north, "°") { v -> edit { p.north = ((v % 360f) + 360f) % 360f }; rebuildPanel() }, 0)
+        addButtons(*listOf(0f to "↑", 90f to "→", 180f to "↓", 270f to "←").map { (a, l) ->
+            Ui.button(this, "N $l", if (kotlin.math.abs(p.north - a) < 0.5f) Ui.Style.CHIP_ON else Ui.Style.CHIP) { edit { p.north = a }; rebuildPanel() }.apply { textSize = 13f }
+        }.toTypedArray())
+        add(Ui.numberField(this, "Latitude", p.latitude, "°") { v -> edit { p.latitude = v.coerceIn(-66f, 66f) }; rebuildPanel() }, 0)
+        add(Ui.numberField(this, "Longitude", p.longitude, "°") { v -> edit { p.longitude = v.coerceIn(-180f, 180f) }; rebuildPanel() }, 0)
+
+        add(Ui.section(this, "Soleil (vue 3D)"))
+        val months = listOf("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
+        val info = Ui.text(this, "", 13.5f, Palette.TEXT)
+        fun refreshSun() {
+            val s = O.sun(p.latitude, p.longitude, p.sunMonth, 21, p.sunHour)
+            val rs = O.sunriseSunset(p.latitude, p.longitude, p.sunMonth, 21)
+            info.text = "21 ${months[p.sunMonth - 1]}, ${O.hhmm(p.sunHour)} : " +
+                (if (s[1] > 0f) "soleil au ${O.compass(s[0])}, à ${s[1].toInt()}° de haut" else "nuit") +
+                (if (rs != null) "\nLever ${O.hhmm(rs.first)} · coucher ${O.hhmm(rs.second)}" else "")
+        }
+        val monthBar = android.widget.SeekBar(this).apply {
+            max = 11; progress = p.sunMonth - 1
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, v: Int, user: Boolean) { if (user) { p.sunMonth = v + 1; refreshSun(); scene.rebuild() } }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) { scheduleSave() }
+            })
+        }
+        val hourBar = android.widget.SeekBar(this).apply {
+            max = 34; progress = ((p.sunHour - 5f) * 2f).toInt().coerceIn(0, 34)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: android.widget.SeekBar?, v: Int, user: Boolean) { if (user) { p.sunHour = 5f + v / 2f; refreshSun(); scene.rebuild() } }
+                override fun onStartTrackingTouch(sb: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(sb: android.widget.SeekBar?) { scheduleSave() }
+            })
+        }
+        add(Ui.text(this, "Mois", 12.5f, Palette.TEXT_SOFT), 0)
+        add(monthBar, 0)
+        add(Ui.text(this, "Heure", 12.5f, Palette.TEXT_SOFT), 4)
+        add(hourBar, 0)
+        refreshSun()
+        add(info, 4)
+        add(Ui.text(this, "Les ombres de la vue 3D suivent le soleil. Sélectionne une zone pour voir ses heures de soleil.", 12.5f, Palette.TEXT_SOFT), 4)
+
+        val q = O.quantities(p)
+        if (q.isNotEmpty()) {
+            add(Ui.section(this, "Quantités et budget"))
+            val sb = StringBuilder()
+            for ((g, lines) in q.groupBy { it.group }) {
+                sb.append(g).append('\n')
+                for (l in lines) sb.append("   • ${l.label} : ${fmtQty(l.qty, l.unit)}" + (if (l.unitPrice > 0f) "  ≈ ${euros(l.total)}" else "") + "\n")
+            }
+            add(Ui.text(this, sb.toString().trimEnd(), 13f, Palette.TEXT), 0)
+            val total = q.sumOf { it.total.toDouble() }.toFloat()
+            add(Ui.tip(this, "💶 Budget matériaux estimé : ${euros(total)}\nPrix indicatifs, fournitures seules, hors pose et livraison."), 8)
+            addButtons(Ui.button(this, "✏️  Modifier les prix") { pricesDialog(q.mapNotNull { it.priceKey }.distinct()) })
+        }
+        val r = O.reminders(p)
+        if (r.isNotEmpty()) {
+            add(Ui.section(this, "Démarches (indicatif)"))
+            add(Ui.text(this, r.joinToString("\n\n"), 13f, Palette.TEXT), 0)
+        }
+    }
+
+    private fun pricesDialog(keys: List<String>) {
+        val O = com.ambroise.plan3d.model.Outdoor
+        val p = state.project
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(8)) }
+        val fields = HashMap<String, EditText>()
+        for (k in keys) {
+            val (label, def) = O.defaultPrices[k] ?: continue
+            val row = Ui.row(this)
+            row.addView(Ui.text(this, label, 13.5f, Palette.TEXT), Ui.lp(0, -2, 1f))
+            val et = Ui.edit(this).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setText(Ui.fmt(p.prices[k] ?: def))
+                gravity = Gravity.END
+                setSelectAllOnFocus(true)
+            }
+            row.addView(et, Ui.lp(dp(100), -2))
+            row.addView(Ui.text(this, "€", 13f, Palette.TEXT_SOFT).apply { setPadding(dp(6), 0, 0, 0) })
+            fields[k] = et
+            col.addView(row, Ui.lp(-1, -2).apply { topMargin = dp(4) })
+        }
+        val sc = ScrollView(this).apply { addView(col) }
+        Ui.dialog(this).setTitle("Prix unitaires (€ TTC)").setView(sc)
+            .setPositiveButton("Enregistrer") { _, _ ->
+                edit {
+                    for ((k, et) in fields) {
+                        val v = et.text.toString().replace(',', '.').toFloatOrNull() ?: continue
+                        val def = O.defaultPrices[k]?.second
+                        if (def != null && kotlin.math.abs(v - def) < 0.001f) p.prices.remove(k) else p.prices[k] = v
+                    }
+                }
+                rebuildPanel()
+            }
+            .setNeutralButton("Prix par défaut") { _, _ -> edit { p.prices.clear() }; rebuildPanel() }
+            .setNegativeButton("Annuler", null).show()
+    }
+
     private fun toggleFixtures() {
         state.showFixtures = !state.showFixtures
         if (!state.showFixtures && state.selection is Selection.FixtureSel) state.select(Selection.None)
@@ -956,7 +1206,24 @@ class EditorActivity : Activity() {
             edit { state.setWallLength(w, v / 100f) }
             state.validateSelection()
         }, 0)
-        add(Ui.numberField(this, "Épaisseur", w.thickness * 100f, "cm") { v -> edit { w.thickness = (v / 100f).coerceIn(0.03f, 0.6f) } }, 0)
+        add(Ui.numberField(this, "Épaisseur", w.thickness * 100f, "cm") { v -> edit { w.thickness = (v / 100f).coerceIn(0.03f, 1.0f) } }, 0)
+        add(Ui.numberField(this, "Hauteur", com.ambroise.plan3d.model.Outdoor.wallHeight(state.project, w) * 100f, "cm") { v ->
+            edit { w.height = (v / 100f).coerceIn(0.1f, 8f) }
+        }, 0)
+        add(Ui.section(this, "Type"))
+        val kinds = listOf("mur" to "🧱 Mur", "cloture" to "🚧 Clôture", "muret" to "🪨 Muret", "haie" to "🌲 Haie", "soutenement" to "⛰️ Soutènement")
+        kinds.chunked(3).forEach { row ->
+            addButtons(*row.map { (k, l) ->
+                Ui.button(this, l, if (w.kind == k) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                    edit {
+                        w.kind = k
+                        w.height = 0f
+                        w.thickness = when (k) { "haie" -> 0.6f; "cloture" -> 0.05f; "muret", "soutenement" -> 0.2f; else -> 0.12f }
+                    }
+                    rebuildPanel()
+                }.apply { textSize = 13f }
+            }.toTypedArray())
+        }
         add(Ui.tip(this, "Glisse les pastilles blanches aux extrémités pour déplacer les angles."), 10)
         add(Ui.section(this, "Ajouter au milieu du mur"))
         addButtons(

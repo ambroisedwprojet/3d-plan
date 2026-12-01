@@ -71,6 +71,10 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
     private var dragOpening: Opening? = null
     private var dragFixture: Fixture? = null
     private var selectPanning = false
+    /** Zone en cours de modification : sommet déplacé (≥ 0), ou -1 = toute la zone. */
+    private var dragZone: com.ambroise.plan3d.model.Zone? = null
+    private var dragZoneVertex = -1
+    private var dragZoneLast: Vec2? = null
     private var checkpointed = false
 
     private val overlayStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
@@ -124,6 +128,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
         painter.draw(canvas, state.project, tr, opts)
         drawOverlay(canvas)
         painter.drawScaleBar(canvas, tr, 20f * dp, height - 22f * dp)
+        if (state.project.exterior || state.project.zones.isNotEmpty()) painter.drawCompass(canvas, state.project.north, 44f * dp, 44f * dp)
     }
 
     private fun label(c: Canvas, text: String, x: Float, y: Float) {
@@ -147,7 +152,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
                     c.drawLine(tr.sx(a.x), tr.sy(a.y), tr.sx(b.x), tr.sy(b.y), overlayStroke)
                     label(c, Geo.length(a.dist(b)), (tr.sx(a.x) + tr.sx(b.x)) / 2f, (tr.sy(a.y) + tr.sy(b.y)) / 2f - 14f * dp)
                 }
-                Tool.ROOM -> {
+                Tool.ROOM, Tool.ZONE -> {
                     overlayStroke.color = Palette.ACCENT
                     overlayStroke.strokeWidth = 3f * dp
                     overlayStroke.pathEffect = DashPathEffect(floatArrayOf(10f * dp, 6f * dp), 0f)
@@ -206,7 +211,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
         return super.onHoverEvent(event)
     }
 
-    private fun drawingTool(): Boolean = state.tool == Tool.WALL || state.tool == Tool.ROOM ||
+    private fun drawingTool(): Boolean = state.tool == Tool.WALL || state.tool == Tool.ROOM || state.tool == Tool.ZONE ||
         state.tool == Tool.ERASER || state.tool == Tool.MEASURE
 
     @SuppressLint("ClickableViewAccessibility")
@@ -356,11 +361,13 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
                 val o = state.hitOpening(p, t)
                 val w = if (o == null) state.hitWall(p, t) else null
                 val r = if (o == null && w == null) state.hitRoom(p) else null
+                val z = if (o == null && w == null && r == null) state.hitZone(p) else null
                 state.select(
                     when {
                         o != null -> Selection.OpeningSel(o.id)
                         w != null -> Selection.WallSel(w.id)
                         r != null -> Selection.Room(r.key)
+                        z != null -> Selection.ZoneSel(z.id)
                         else -> Selection.None
                     }
                 )
@@ -372,7 +379,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
     private fun erase(p: Vec2) {
         val t = tol()
         val hit = (state.showFixtures && state.hitFixture(p, t) != null) || state.hitFurniture(p) != null ||
-            state.hitOpening(p, t) != null || state.hitWall(p, t) != null
+            state.hitOpening(p, t) != null || state.hitWall(p, t) != null || state.hitZone(p)?.let { it.type != "terrain" } == true
         if (!hit) return
         ensureCheckpoint()
         if (state.eraseAt(p, t)) {
@@ -389,7 +396,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
         }
         when (state.tool) {
             Tool.SELECT -> selectDown(p, t)
-            Tool.WALL, Tool.ROOM -> {
+            Tool.WALL, Tool.ROOM, Tool.ZONE -> {
                 val s = state.snapPoint(p, t)
                 startPt = s.p; curPt = s.p; snapKind = s.kind
             }
@@ -410,6 +417,33 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
         dragOpening = null
         dragFixture = null
         dragRotate = false
+        dragZone = null
+        val sz = state.selectedZone()
+        if (sz != null) {
+            val editable = sz.type != "piscine" || sz.shape == "rect"
+            if (editable) {
+                val vi = sz.points.indices.minByOrNull { sz.points[it].dist(p) }
+                if (vi != null && sz.points[vi].dist(p) < t * 1.3f) {
+                    dragZone = sz; dragZoneVertex = vi; dragZoneLast = p
+                    return
+                }
+                for (i in sz.points.indices) {
+                    val m = (sz.points[i] + sz.points[(i + 1) % sz.points.size]) * 0.5f
+                    if (m.dist(p) < t * 1.1f) {
+                        ensureCheckpoint()
+                        sz.points.add(i + 1, m)
+                        if (sz.alts.isNotEmpty()) sz.alts.add(i + 1, (sz.alt(i) + sz.alt((i + 1) % sz.alts.size)) / 2f)
+                        state.changed()
+                        dragZone = sz; dragZoneVertex = i + 1; dragZoneLast = p
+                        return
+                    }
+                }
+            }
+            if (Geo.pointInPolygon(p, sz.points) && state.hitFurniture(p) == null && state.hitWall(p, t) == null) {
+                dragZone = sz; dragZoneVertex = -1; dragZoneLast = p
+                return
+            }
+        }
         if (state.showFixtures) {
             val fx = state.hitFixture(p, t)
             if (fx != null && (state.selectedFixture()?.id == fx.id || state.hitFurniture(p) == null)) {
@@ -470,7 +504,21 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
                 val dn = dragNode
                 val dop = dragOpening
                 val dfx = dragFixture
+                val dz = dragZone
                 when {
+                    dz != null -> {
+                        ensureCheckpoint()
+                        val last = dragZoneLast ?: p
+                        if (dragZoneVertex >= 0) {
+                            val to = if (state.snapping) state.snapPoint(p, t).p else p
+                            dz.points[dragZoneVertex] = to
+                        } else {
+                            val d = p - last
+                            for (i in dz.points.indices) dz.points[i] = dz.points[i] + d
+                        }
+                        dragZoneLast = p
+                        state.changed()
+                    }
                     dfx != null -> {
                         ensureCheckpoint()
                         val c = p - dragOffset
@@ -526,7 +574,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
                     if (state.tool == Tool.MEASURE) measureB = s.p
                 }
             }
-            Tool.ROOM -> {
+            Tool.ROOM, Tool.ZONE -> {
                 val s = state.snapPoint(p, t)
                 curPt = s.p
                 snapKind = s.kind
@@ -553,11 +601,16 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
                         state.changed()
                     }
                 }
-                if (isTap && selectPanning) {
+                if (isTap && (selectPanning || (dragZone != null && !moved))) {
                     val r = state.hitRoom(p)
-                    state.select(if (r != null) Selection.Room(r.key) else Selection.None)
+                    val z = if (r == null) state.hitZone(p) else null
+                    state.select(when {
+                        r != null -> Selection.Room(r.key)
+                        z != null -> Selection.ZoneSel(z.id)
+                        else -> Selection.None
+                    })
                 }
-                dragFurn = null; dragNode = null; dragOpening = null; dragFixture = null; selectPanning = false; dragRotate = false
+                dragFurn = null; dragNode = null; dragOpening = null; dragFixture = null; selectPanning = false; dragRotate = false; dragZone = null
             }
             Tool.WALL -> {
                 val a = startPt
@@ -576,6 +629,18 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
                     state.checkpoint()
                     state.addRect(a, b)
                     state.changed()
+                }
+                startPt = null; curPt = null
+            }
+            Tool.ZONE -> {
+                val a = startPt
+                val b = curPt
+                if (a != null && b != null && abs(a.x - b.x) >= 0.2f && abs(a.y - b.y) >= 0.2f) {
+                    state.checkpoint()
+                    val z = state.addZone(a, b)
+                    state.changed()
+                    state.select(Selection.ZoneSel(z.id))
+                    state.setTool(Tool.SELECT)
                 }
                 startPt = null; curPt = null
             }
