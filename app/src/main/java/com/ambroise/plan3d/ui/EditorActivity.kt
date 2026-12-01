@@ -54,6 +54,7 @@ class EditorActivity : Activity() {
         private const val REQ_PHOTO_FURN = 24
         private const val REQ_MODEL = 25
         private const val REQ_BROWSER = 26
+        private const val REQ_PLAN_FURN = 27
     }
 
     private lateinit var store: ProjectStore
@@ -542,9 +543,13 @@ class EditorActivity : Activity() {
         refreshCatalogList()
 
         add(Ui.section(this, "Créer ou importer"))
-        addButtons(Ui.button(this, "📷  Meuble depuis une photo produit") {
-            startActivityForResult(Intent(this, PhotoCropActivity::class.java).putExtra(PhotoCropActivity.EXTRA_MODE, PhotoCropActivity.MODE_FURNITURE), REQ_PHOTO_FURN)
-        })
+        addButtons(
+            Ui.button(this, "📷  Depuis une photo produit") {
+                startActivityForResult(Intent(this, PhotoCropActivity::class.java).putExtra(PhotoCropActivity.EXTRA_MODE, PhotoCropActivity.MODE_FURNITURE), REQ_PHOTO_FURN)
+            },
+            Ui.button(this, "📐  Depuis un plan coté") { startActivityForResult(Intent(this, PlanFurnitureActivity::class.java), REQ_PLAN_FURN) }
+        )
+        addButtons(Ui.button(this, "🧊  Scanner la forme d'un meuble") { startScan(ScanActivity.MODE_ROOM, furnitureOnly = true) })
         addButtons(
             Ui.button(this, "🌐  Modèles 3D gratuits") { startActivityForResult(Intent(this, BrowserActivity::class.java), REQ_BROWSER) },
             Ui.button(this, "📥  Importer un fichier 3D") { startActivityForResult(Intent(this, ModelImportActivity::class.java), REQ_MODEL) }
@@ -1167,8 +1172,8 @@ class EditorActivity : Activity() {
             }
             return
         }
-        if (requestCode == REQ_PHOTO_FURN) {
-            val id = data?.getStringExtra(PhotoCropActivity.RES_LIB_ID)
+        if (requestCode == REQ_PHOTO_FURN || requestCode == REQ_PLAN_FURN) {
+            val id = data?.getStringExtra(if (requestCode == REQ_PLAN_FURN) PlanFurnitureActivity.RES_LIB_ID else PhotoCropActivity.RES_LIB_ID)
             if (resultCode == RESULT_OK && id != null) {
                 state.pendingType = "lib:$id"
                 catalogFilter = "*lib"
@@ -1187,6 +1192,7 @@ class EditorActivity : Activity() {
         val geom = data.getFloatArrayExtra(ScanActivity.RES_FURN) ?: FloatArray(0)
         val types = data.getStringArrayExtra(ScanActivity.RES_FURN_TYPES) ?: emptyArray()
         val colors = data.getIntArrayExtra(ScanActivity.RES_FURN_COLORS) ?: IntArray(0)
+        val models = data.getStringArrayExtra(ScanActivity.RES_FURN_MODELS) ?: emptyArray()
         val fxGeom = data.getFloatArrayExtra(ScanActivity.RES_FIX) ?: FloatArray(0)
         val fxTypes = data.getStringArrayExtra(ScanActivity.RES_FIX_TYPES) ?: emptyArray()
         val fxPhotos = data.getStringArrayExtra(ScanActivity.RES_FIX_PHOTOS) ?: emptyArray()
@@ -1238,14 +1244,22 @@ class EditorActivity : Activity() {
                 val t = FurnitureCatalog.byId(types[k])
                 val color = if (k < colors.size && colors[k] != 0) colors[k] else t.color
                 val color2 = if (k < colors.size && colors[k] != 0) Palette.mix(color, Color.WHITE, 0.2f) else t.color2
-                state.project.furniture.add(
-                    Furniture(
-                        state.project.newId(), t.id,
-                        geom[k * 6] + shift.x, geom[k * 6 + 1] + shift.y, geom[k * 6 + 2],
-                        geom[k * 6 + 3], geom[k * 6 + 4], geom[k * 6 + 5].coerceAtLeast(0.01f),
-                        color, color2, false, 0f
-                    )
+                val nf = Furniture(
+                    state.project.newId(), t.id,
+                    geom[k * 6] + shift.x, geom[k * 6 + 1] + shift.y, geom[k * 6 + 2],
+                    geom[k * 6 + 3], geom[k * 6 + 4], geom[k * 6 + 5].coerceAtLeast(0.01f),
+                    color, color2, false, 0f
                 )
+                val mid = models.getOrNull(k)?.takeIf { it.isNotEmpty() }
+                if (mid != null) {
+                    nf.model = mid
+                    nf.name = "${t.label} scanné"
+                    UserLibrary.add(this, com.ambroise.plan3d.model.LibItem(
+                        UserLibrary.newId(), "${t.label} scanné", t.id, t.category, nf.w, nf.d, nf.h, color, color2,
+                        null, 0.5f, 0, null, "Scan 3D (profondeur)", null, null, mid
+                    ))
+                }
+                state.project.furniture.add(nf)
             }
             for (k in 0 until fxCount) {
                 val b = k * 8

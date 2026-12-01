@@ -78,6 +78,11 @@
         </activity>
 
         <activity
+            android:name=".ui.PlanFurnitureActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:exported="false" />
+
+        <activity
             android:name=".ui.ModelImportActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
             android:exported="false" />

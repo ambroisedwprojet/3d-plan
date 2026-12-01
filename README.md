@@ -1,4 +1,4 @@
-# Plan 3D — v0.6
+# Plan 3D — v0.7
 
 Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augmentée, dessiner son plan au S Pen, le voir en 3D en temps réel et réagencer les meubles.
 
@@ -16,6 +16,8 @@ Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augment�
 - **Meubles en pièces 3D** : 95 meubles paramétriques en 12 catégories (salon, chambre, cuisine, salle à manger, salle de bain, bureau, entrée et rangement, enfant, électroménager, éclairage, déco et plantes, extérieur), pièces carrées ou rondes, recalculées selon les dimensions. Déplacement au doigt en 2D comme en 3D, rotation, dos collé au mur automatiquement, couleurs, verrouillage, duplication, renommage.
 - **Catalogue** : recherche, favoris (appui long), récents, « Mes meubles », filtre de largeur maximale, style appliqué aux nouveaux meubles.
 - **Meuble depuis une photo produit** : on encadre le meuble, on prend un morceau de sa matière, l'appli reconnaît le type (hors ligne), propose ses couleurs ; on saisit les dimensions de la fiche produit.
+- **Meuble depuis un plan coté** : on encadre les vues de face, de côté et de dessus d'une fiche produit (ou des photos sur fond clair) ; l'appli détecte les silhouettes en ignorant les cotes et les textes, on saisit les dimensions, et le meuble est reconstruit en 3D (intersection des silhouettes, découpé en pavés).
+- **Forme 3D d'un meuble au capteur de profondeur** : après avoir mesuré sa boîte au scan, on tourne autour du meuble ; les mesures de profondeur sculptent sa forme (approximative) avec ses couleurs.
 - **Modèles 3D gratuits** : navigateur intégré vers Sketchfab, Poly Pizza, Kenney, Quaternius, Poly Haven, 3D Warehouse, BlenderKit, Free3D et CGTrader. Un modèle téléchargé est importé directement, avec le lien de la page, l'auteur et la licence devinée (CC0, CC BY…), gardés dans Mes meubles.
 - **Import de fichiers 3D** : GLB, glTF, OBJ (+ MTL), FBX binaire, Collada (.dae, .kmz), 3DS, STL et archives ZIP (choix du modèle dans un pack). Aperçu 3D, redressement, unité (m, cm, mm, pouces), mise à l'échelle aux dimensions réelles, catégorie ; les très gros modèles sont allégés automatiquement.
 - **Matières** : 29 matières intégrées (parquets, point de Hongrie, carrelage, carreaux de ciment, béton ciré, marbre, terrazzo, briques, pierre, lambris, zellige, lin, velours, bouclette, cuir, cannage, rotin, métal, pelouse, gravier, lames de terrasse, dalles, pavés, eau…) et matières prises en photo (sol, murs, meubles), avec raccord invisible.

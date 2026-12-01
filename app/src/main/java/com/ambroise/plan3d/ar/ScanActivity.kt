@@ -48,6 +48,8 @@ import com.google.ar.core.ArCoreApk
 import com.google.ar.core.Config
 import com.google.ar.core.Coordinates2d
 import com.google.ar.core.Frame
+import com.ambroise.plan3d.model3d.ModelStore
+import com.ambroise.plan3d.model3d.ShapeAccumulator
 import com.google.ar.core.HitResult
 import com.google.ar.core.Plane
 import com.google.ar.core.Pose
@@ -91,6 +93,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         const val RES_FURN = "furn"
         const val RES_FURN_TYPES = "furnTypes"
         const val RES_FURN_COLORS = "furnColors"
+        const val RES_FURN_MODELS = "furnModels"
         const val RES_FIX = "fix"
         const val RES_FIX_TYPES = "fixTypes"
         const val RES_FIX_PHOTOS = "fixPhotos"
@@ -114,7 +117,10 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     private class SurfaceHit(val p: FloatArray, val kind: Int, val nx: Float, val nz: Float)
 
     /** Meuble scanné : coins avant A et B, coin arrière C (au sol, repère monde), hauteur, couleur. */
-    private class Scanned(val a: FloatArray, val b: FloatArray, val c: FloatArray, val h: Float, val color: Int, var type: String)
+    private class Scanned(val a: FloatArray, val b: FloatArray, val c: FloatArray, val h: Float, val color: Int, var type: String) {
+        /** Forme 3D capturée avec la profondeur (sinon : meuble paramétrique). */
+        @Volatile var shape: ShapeAccumulator? = null
+    }
 
     private class ScannedFixture(val type: String, val pts: List<FloatArray>, val kind: Int, val nx: Float, val nz: Float, val photo: String?)
 
@@ -184,6 +190,13 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     private var openFirst: SurfaceHit? = null
     private val scannedOpenings = CopyOnWriteArrayList<ScannedOpening>()
     @Volatile private var measuredCeiling: Float? = null
+
+    // Forme 3D d'un meuble (profondeur)
+    @Volatile private var capture: DepthCapture? = null
+    @Volatile private var captureItem: Scanned? = null
+    @Volatile private var capturePreview = FloatArray(0)
+    @Volatile private var depthSupported = false
+    private var frameNo = 0
 
     private val view = FloatArray(16)
     private val proj = FloatArray(16)
@@ -258,6 +271,12 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             row.addView(b, LinearLayout.LayoutParams(-2, Ui.dp(this, h)).apply {
                 setMargins(Ui.dp(this@ScanActivity, 5), Ui.dp(this@ScanActivity, 3), Ui.dp(this@ScanActivity, 5), Ui.dp(this@ScanActivity, 3))
             })
+        }
+        if (capture != null) {
+            add(row2, Ui.button(this, "✔  Terminer la forme", Ui.Style.PRIMARY) { endCapture(true) })
+            add(row2, Ui.button(this, "✕  Garder la boîte simple", Ui.Style.DARK) { endCapture(false) })
+            bar.addView(row2)
+            return
         }
         if (mode == MODE_MEASURE) {
             add(row2, Ui.button(this, "＋  Point", Ui.Style.PRIMARY) { actions.add(ACT_ADD) })
@@ -437,7 +456,10 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                 cfg.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL_AND_VERTICAL
                 cfg.focusMode = Config.FocusMode.AUTO
                 cfg.updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
-                if (s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) cfg.depthMode = Config.DepthMode.AUTOMATIC
+                if (s.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
+                    cfg.depthMode = Config.DepthMode.AUTOMATIC
+                    depthSupported = true
+                }
                 s.configure(cfg)
                 session = s
             } catch (e: Exception) {
@@ -553,6 +575,12 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                 }
             }
 
+            val cap = capture
+            if (cap != null) {
+                cap.addFrame(frame)
+                if (frameNo++ % 12 == 0) capturePreview = cap.acc.previewPoints()
+            }
+
             val pts = cornerPositions()
             points = pts
             pendingPts = when (sub) {
@@ -562,7 +590,8 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                 Sub.CEILING -> emptyList()
             }
             drawOverlay(pts, tgt, camPos)
-            if (loupeOn) {
+            if (cap != null && capturePreview.isNotEmpty()) overlay.points(vp, capturePreview, Color.rgb(120, 220, 255), 12f)
+            if (loupeOn && cap == null) {
                 val l = loupeSizePx().toFloat()
                 val left = vw - l - loupeMarginPx()
                 val top = (vh - l) / 2f
@@ -627,6 +656,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
     private fun ceilingHeight(): Float = measuredCeiling ?: 2.5f
 
     private fun onAdd(s: Session, frame: Frame, tgt: FloatArray?, current: List<FloatArray>) {
+        if (capture != null) return
         if (mode == MODE_MEASURE || phase == Phase.WALLS) {
             if (tgt != null) addPoint(s, tgt, current)
             return
@@ -1446,6 +1476,16 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                 info.append("   ·   Mur en cours : ${fmt(hypot(tgt[0] - last[0], tgt[2] - last[2]))}")
             }
             if (pts.isEmpty()) info.append("Tu peux aussi passer directement à l'étape 2.")
+        } else if (capture != null) {
+            val c = capture!!
+            val cov = c.acc.coverage()
+            status = when {
+                c.depthFrames < 3 -> "🧊 Forme 3D · bouge un peu la tablette : la profondeur se calcule…"
+                cov < 55 -> "🧊 Forme 3D · tourne lentement autour du meuble (côtés, dessus)"
+                cov < 80 -> "🧊 Forme 3D · encore un peu : vise les zones sans points bleus"
+                else -> "🧊 Forme 3D · c'est bon, touche « Terminer la forme »"
+            }
+            info.append("Observé : $cov %   ·   ${c.acc.points} points de profondeur")
         } else if (mode == MODE_ROOM) {
             val fp = pendingPts
             val fy = floorLevel(pts)
@@ -1556,10 +1596,61 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                 scanned.add(item)
                 awaiting = null
                 Toast.makeText(this, "${types[which].label} ajouté ✓", Toast.LENGTH_SHORT).show()
+                if (depthSupported) offerShape(item)
             }
             .setNegativeButton("Ignorer ce meuble") { _, _ -> awaiting = null }
             .setOnCancelListener { awaiting = null }
             .show()
+    }
+
+    // ------------------------------------------------------------------ forme 3D par profondeur
+
+    private fun offerShape(item: Scanned) {
+        Ui.dialog(this)
+            .setTitle("Capturer sa forme en 3D ?")
+            .setMessage("Tourne lentement autour du meuble pendant 20 à 40 secondes, en le gardant au centre de l'écran, à 1 ou 2 m.\n\nLe résultat est approximatif : pratique pour une chaise, un fauteuil, une plante ou un meuble aux formes arrondies. Sinon, la boîte mesurée suffit.")
+            .setPositiveButton("🧊  Capturer") { _, _ -> startCapture(item) }
+            .setNegativeButton("Garder la boîte", null)
+            .show()
+    }
+
+    private fun startCapture(item: Scanned) {
+        val fy = floorLevel(points) ?: item.a[1]
+        val bx = item.b[0] - item.a[0]
+        val bz = item.b[2] - item.a[2]
+        val w = sqrt(bx * bx + bz * bz).coerceAtLeast(0.05f)
+        val ux = bx / w
+        val uz = bz / w
+        val cx = item.c[0] - item.a[0]
+        val cz = item.c[2] - item.a[2]
+        val along = cx * ux + cz * uz
+        var px = cx - ux * along
+        var pz = cz - uz * along
+        val d = sqrt(px * px + pz * pz).coerceAtLeast(0.05f)
+        px /= d
+        pz /= d
+        val acc = ShapeAccumulator(item.a[0], item.a[2], fy, ux, uz, px, pz, w, d, max(item.h, 0.05f))
+        captureItem = item
+        capturePreview = FloatArray(0)
+        capture = DepthCapture(acc)
+        buildBar()
+    }
+
+    private fun endCapture(keep: Boolean) {
+        val c = capture ?: return
+        val item = captureItem
+        capture = null
+        captureItem = null
+        capturePreview = FloatArray(0)
+        if (keep && item != null) {
+            if (c.depthFrames < 5 || c.acc.points < 500) {
+                toast("Pas assez de mesures de profondeur : la boîte simple est gardée")
+            } else {
+                item.shape = c.acc
+                toast("Forme 3D enregistrée ✓ (${c.acc.coverage()} % observé)")
+            }
+        }
+        buildBar()
     }
 
     // ------------------------------------------------------------------ fin du scan
@@ -1623,6 +1714,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
         val geom = FloatArray(items.size * 6)
         val typeArr = Array(items.size) { items[it].type }
         val colorArr = IntArray(items.size) { items[it].color }
+        val modelArr = Array(items.size) { "" }
         items.forEachIndexed { i, item ->
             val a = toPlan(item.a[0], item.a[2])
             val b = toPlan(item.b[0], item.b[2])
@@ -1641,6 +1733,24 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
             geom[i * 6 + 3] = w.coerceAtLeast(0.05f)
             geom[i * 6 + 4] = d
             geom[i * 6 + 5] = item.h
+            // Forme 3D capturée : l'axe x du meuble va-t-il du coin A vers le coin B ?
+            val acc = item.shape
+            if (acc != null) {
+                val xAxis = Vec2(-n.y, n.x)
+                val mirror = u.dot(xAxis) < 0f
+                try {
+                    val res = acc.result(mirror)
+                    if (res != null) {
+                        val (mb, _) = res.first.toMesh(res.second)
+                        val mesh = mb.build(1f)
+                        val id = "m_s" + System.currentTimeMillis().toString(36) + i
+                        ModelStore.save(id, mesh)
+                        modelArr[i] = id
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "forme 3D", e)
+                }
+            }
         }
 
         // Éléments : [x, y, z, w, h, d, rotation, fixation]
@@ -1754,6 +1864,7 @@ class ScanActivity : Activity(), GLSurfaceView.Renderer {
                     .putExtra(RES_FURN, geom)
                     .putExtra(RES_FURN_TYPES, typeArr)
                     .putExtra(RES_FURN_COLORS, colorArr)
+                    .putExtra(RES_FURN_MODELS, modelArr)
                     .putExtra(RES_FIX, fxGeom)
                     .putExtra(RES_FIX_TYPES, fxTypes)
                     .putExtra(RES_FIX_PHOTOS, fxPhotos)
