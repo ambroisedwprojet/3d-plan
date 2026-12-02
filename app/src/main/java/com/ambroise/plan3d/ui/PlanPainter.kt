@@ -89,14 +89,21 @@ class PlanPainter(private val dp: Float) {
         val ordered = p.zones.sortedBy { if (it.type == "terrain") 0 else 1 }
         for (z in ordered) {
             if (z.points.size < 3) continue
-            if (z.type == "piscine" && z.border > 0f) {
-                polyPath(Geo.offsetPolygon(z.points, z.border), t)
-                fill.color = when (z.material) { "bois" -> 0xFFC49A6C.toInt(); "composite" -> 0xFF8A7E74.toInt(); else -> 0xFFE3DACA.toInt() }
+            if (z.type == "piscine") {
+                com.ambroise.plan3d.model.Pool.init(z)
+                if (z.border > 0.3f && com.ambroise.plan3d.model.Pool.plage(z) != "aucune") {
+                    polyPath(Geo.offsetPolygon(z.points, z.border), t)
+                    fill.color = when (z.material) { "bois" -> 0xFFC49A6C.toInt(); "composite" -> 0xFF8A7E74.toInt(); "carrelage" -> 0xFFE6E0D6.toInt(); "beton" -> 0xFFC9C3B8.toInt(); else -> 0xFFE3DACA.toInt() }
+                    c.drawPath(path, fill)
+                }
+                polyPath(Geo.offsetPolygon(z.points, 0.3f), t)
+                fill.color = com.ambroise.plan3d.model.Pool.copingColor(z)
                 c.drawPath(path, fill)
             }
             polyPath(z.points, t)
-            fill.color = Palette.mix(zoneColor(z), Palette.PLAN_BG, if (z.type == "terrain") 0.35f else 0.05f)
+            fill.color = if (z.type == "piscine") com.ambroise.plan3d.model.Pool.waterColor(z) else Palette.mix(zoneColor(z), Palette.PLAN_BG, if (z.type == "terrain") 0.35f else 0.05f)
             c.drawPath(path, fill)
+            if (z.type == "piscine") drawPoolDetails(c, z, t)
             when (z.type) {
                 "terrain" -> {
                     stroke.color = 0xFF5A7A3A.toInt()
@@ -181,6 +188,74 @@ class PlanPainter(private val dp: Float) {
                     }
                 }
             }
+        }
+    }
+
+    /** Escalier, toboggan, plongeoir, spa… dessinés sur la piscine. */
+    private fun drawPoolDetails(c: Canvas, z: Zone, t: PlanTransform) {
+        val P = com.ambroise.plan3d.model.Pool
+        val local = P.localPoints(z)
+        if (local.size < 3) return
+        val minX = local.minOf { it.x }; val maxX = local.maxOf { it.x }
+        val minY = local.minOf { it.y }; val maxY = local.maxOf { it.y }
+        val left = P.s(z, "sens", "gauche") == "gauche"
+        val shallowX = if (left) minX else maxX
+        val deepX = if (left) maxX else minX
+        val dirIn = if (left) 1f else -1f
+        fun sp(lx: Float, ly: Float): Pair<Float, Float> { val q = P.localToPlan(z, Vec2(lx, ly)); return t.sx(q.x) to t.sy(q.y) }
+        stroke.pathEffect = null
+        stroke.color = 0xCCFFFFFF.toInt()
+        stroke.strokeWidth = maxOf(1.5f, 0.03f * t.scale)
+        c.save()
+        polyPath(z.points, t)
+        c.clipPath(path)
+        when (P.s(z, "escalier", "roman")) {
+            "roman", "angle" -> {
+                val corner = P.s(z, "escalier", "roman") == "angle"
+                val r0 = if (P.shape(z) == "romaine") minOf(P.width(z) * 0.32f, 1.3f) else minOf(1.2f, (maxY - minY) * 0.45f)
+                val cx = if (P.shape(z) == "romaine") shallowX + dirIn * r0 else shallowX
+                val (sx, sy) = sp(cx, if (corner) minY else (minY + maxY) / 2f)
+                for (k in 0 until 3) c.drawCircle(sx, sy, r0 * (1f - k * 0.3f) * t.scale, stroke)
+            }
+            "droit" -> for (k in 1..3) {
+                val (ax, ay) = sp(shallowX + dirIn * 0.35f * k, minY)
+                val (bx, by) = sp(shallowX + dirIn * 0.35f * k, maxY)
+                c.drawLine(ax, ay, bx, by, stroke)
+            }
+        }
+        if (P.b(z, "banquette")) {
+            val (ax, ay) = sp((minX + maxX) / 2f - (maxX - minX) * 0.25f, maxY - 0.45f)
+            val (bx, by) = sp((minX + maxX) / 2f + (maxX - minX) * 0.25f, maxY - 0.45f)
+            c.drawLine(ax, ay, bx, by, stroke)
+        }
+        if (P.b(z, "plage_immergee")) {
+            val (ax, ay) = sp(shallowX + dirIn * 1.8f, minY)
+            val (bx, by) = sp(shallowX + dirIn * 1.8f, maxY)
+            c.drawLine(ax, ay, bx, by, stroke)
+        }
+        c.restore()
+        // équipements autour
+        text.textSize = 15f * dp
+        val sg = if (P.s(z, "toboggan_cote", "droite") == "droite") 1f else -1f
+        val sideY = if (sg > 0) maxY else minY
+        if (P.s(z, "toboggan", "aucun") != "aucun") {
+            val (sx, sy) = sp(deepX - dirIn * 1.6f, sideY + sg * (z.border + 1.2f))
+            c.drawText("🛝", sx, sy + 5f * dp, text)
+        }
+        if (P.b(z, "plongeoir")) {
+            val (sx, sy) = sp(deepX, (minY + maxY) / 2f)
+            c.drawText("🤿", sx, sy + 5f * dp, text)
+        }
+        if (P.b(z, "spa")) {
+            val (sx, sy) = sp(shallowX - dirIn * 1.05f, minY - 0.45f)
+            fill.color = P.waterColor(z)
+            c.drawCircle(sx, sy, 0.85f * t.scale, fill)
+            stroke.color = P.copingColor(z)
+            c.drawCircle(sx, sy, 0.95f * t.scale, stroke)
+        }
+        if (P.s(z, "cascade", "aucune") != "aucune") {
+            val (sx, sy) = sp((minX + maxX) / 2f, if (sg > 0) minY - 0.3f else maxY + 0.3f)
+            c.drawText("💦", sx, sy + 5f * dp, text)
         }
     }
 

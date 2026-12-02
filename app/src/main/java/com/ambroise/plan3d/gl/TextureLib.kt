@@ -48,6 +48,7 @@ object TextureLib {
         Builtin("b:lambris", "Lambris", WALL, 0.8f, true),
         Builtin("b:papier_peint", "Papier peint rayé", WALL, 0.8f, true),
         Builtin("b:zellige", "Zellige", WALL, 0.8f, true),
+        Builtin("b:mosaique", "Mosaïque", WALL or FLOOR, 0.4f, true),
         Builtin("b:lin", "Lin", FURN, 0.25f, true),
         Builtin("b:velours", "Velours", FURN, 0.6f, true),
         Builtin("b:bouclette", "Bouclette", FURN, 0.25f, true),
@@ -301,6 +302,7 @@ object TextureLib {
         "chevron" -> chevron()
         "carrelage" -> tiles(2, 3, gray(0.86f), gray(0.70f), 0.03f, 21)
         "zellige" -> zellige()
+        "mosaique" -> mosaic()
         "carreaux_ciment" -> cementTiles()
         "beton" -> beton()
         "marbre" -> marble()
@@ -404,6 +406,22 @@ object TextureLib {
             val n = nz.at(x / SIZE.toFloat(), y / SIZE.toFloat())
             val edge = min(min(lx, ly), min(ts - lx, ts - ly)) / 6f
             gray((k * (0.85f + 0.2f * n) + 0.12f * gloss * gloss - 0.08f * (1f - edge.coerceAtMost(1f))).coerceIn(0f, 1f))
+        }
+    }
+
+    /** Petits carreaux de pâte de verre (piscine, salle de bain), teintés. */
+    private fun mosaic(): IntArray {
+        val ts = SIZE / 16
+        val nz = Noise(66, 64, 64)
+        return fill { x, y ->
+            val ix = x / ts
+            val iy = y / ts
+            val lx = x % ts
+            val ly = y % ts
+            if (lx < 2 || ly < 2) return@fill gray(0.95f)
+            val k = 0.7f + hash(iy * 16 + ix, 13) * 0.3f
+            val gloss = if (lx + ly < ts / 2) 0.08f else 0f
+            gray((k + gloss + 0.03f * (nz.at(x / SIZE.toFloat(), y / SIZE.toFloat()) - 0.5f)).coerceIn(0f, 1f))
         }
     }
 

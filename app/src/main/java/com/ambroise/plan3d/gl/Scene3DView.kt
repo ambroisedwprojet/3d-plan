@@ -99,7 +99,7 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
         val fxSel = (sel as? Selection.FixtureSel)?.id ?: -1L
         renderer.scene = SceneBuilder.build(state.project, wallsCut, cam.mode == Camera3D.Mode.WALK, selId, state.showFixtures, fxSel, allLevels)
         val pr = state.project
-        if (pr.exterior) {
+        if (pr.exterior || pr.zones.isNotEmpty()) {
             val sun = com.ambroise.plan3d.model.Outdoor.sun(pr.latitude, pr.longitude, pr.sunMonth, 21, pr.sunHour)
             renderer.sunDir = com.ambroise.plan3d.model.Outdoor.sunDirection(pr.north, sun[0], maxOf(3f, sun[1]))
         } else renderer.sunDir = floatArrayOf(0.35f, 1f, 0.25f)

@@ -55,6 +55,7 @@ class EditorActivity : Activity() {
         private const val REQ_MODEL = 25
         private const val REQ_BROWSER = 26
         private const val REQ_PLAN_FURN = 27
+        private const val REQ_POOL = 28
     }
 
     private lateinit var store: ProjectStore
@@ -216,6 +217,9 @@ class EditorActivity : Activity() {
         levelBtn = Ui.button(this, "", Ui.Style.DARK) { showLevelMenu(levelBtn) }
         add(levelBtn)
         refreshLevelButton()
+        lateinit var gardenBtn: Button
+        gardenBtn = Ui.button(this, "🌳  Jardin & piscine", Ui.Style.DARK) { showGardenMenu(gardenBtn) }
+        add(gardenBtn)
         add(Ui.button(this, "✨  Inspirations", Ui.Style.DARK) { openInspirations() })
         add(Ui.button(this, "📷  Scanner", Ui.Style.PRIMARY) { startScan(ScanActivity.MODE_ROOM) })
         add(Ui.button(this, "📏  Mètre AR", Ui.Style.DARK) { startScan(ScanActivity.MODE_MEASURE) })
@@ -225,8 +229,24 @@ class EditorActivity : Activity() {
         return bar
     }
 
+    private var toolbarScroll: ScrollView? = null
+
+    private fun rebuildToolbar() {
+        val sc = toolbarScroll ?: return
+        sc.removeAllViews()
+        toolButtons.clear()
+        fillToolbar(sc)
+        refreshTools()
+    }
+
     private fun buildToolbar(): View {
         val scroll = ScrollView(this).apply { setBackgroundColor(Palette.BAR) }
+        toolbarScroll = scroll
+        fillToolbar(scroll)
+        return scroll
+    }
+
+    private fun fillToolbar(scroll: ScrollView) {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(10), dp(6), dp(10))
@@ -246,7 +266,6 @@ class EditorActivity : Activity() {
             col.addView(b, Ui.lp(-1, -2).apply { bottomMargin = dp(6) })
         }
         scroll.addView(col)
-        return scroll
     }
 
     private fun buildSceneBox(): FrameLayout {
@@ -441,6 +460,17 @@ class EditorActivity : Activity() {
                 addButtons(*row.map { (k, l) ->
                     Ui.button(this, l, if (state.wallKind == k) Ui.Style.CHIP_ON else Ui.Style.CHIP) { state.wallKind = k; rebuildPanel() }.apply { textSize = 13f }
                 }.toTypedArray())
+            }
+        }
+
+        if (!state.project.exterior) {
+            add(Ui.section(this, "Jardin et piscine"))
+            addButtons(
+                Ui.button(this, "🌳  Ajouter un jardin") { addGarden(true) },
+                Ui.button(this, "🏊  Ajouter une piscine") { addPool() }
+            )
+            state.project.zones.filter { it.type == "piscine" }.forEach { pz ->
+                addButtons(Ui.button(this, "🎨  Studio : ${pz.name ?: "Piscine"}") { openPoolStudio(pz) })
             }
         }
 
@@ -912,6 +942,119 @@ class EditorActivity : Activity() {
 
     // ================================================================== extérieur
 
+    private fun showGardenMenu(anchor: View) {
+        val p = state.project
+        val m = PopupMenu(this, anchor)
+        m.menu.add(0, 1, 0, if (p.zones.any { it.type == "terrain" }) "🌳  Jardin : sélectionner le terrain" else "🌳  Créer le jardin autour de la maison")
+        m.menu.add(0, 2, 1, "🏊  Ajouter une piscine")
+        p.zones.filter { it.type == "piscine" }.forEachIndexed { i, z -> m.menu.add(0, 100 + i, 2 + i, "🎨  Studio piscine : ${z.name ?: "Piscine ${i + 1}"}") }
+        m.menu.add(0, 3, 50, "🌿  Tracer une zone (terrasse, pelouse, potager…)")
+        m.menu.add(0, 4, 51, "🚧  Clôtures, murets, haies")
+        m.menu.add(0, 5, 52, "🛋️  Mobilier et équipements d'extérieur")
+        m.menu.add(0, 6, 53, "☀️  Orientation, soleil et budget")
+        m.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> addGarden(true)
+                2 -> addPool()
+                3 -> { ensureZoneTool(); state.select(Selection.None); state.setTool(Tool.ZONE) }
+                4 -> { state.wallKind = "cloture"; state.select(Selection.None); state.setTool(Tool.WALL) }
+                5 -> { catalogFilter = "Extérieur"; catalogQuery = ""; state.select(Selection.None); state.setTool(Tool.FURNITURE) }
+                6 -> { if (p.zones.isEmpty()) addGarden(false); state.select(Selection.None); state.setTool(Tool.SELECT); rebuildPanel() }
+                else -> p.zones.filter { it.type == "piscine" }.getOrNull(item.itemId - 100)?.let { openPoolStudio(it) }
+            }
+            true
+        }
+        m.show()
+    }
+
+    private fun ensureZoneTool() {
+        if (!toolButtons.containsKey(Tool.ZONE)) rebuildToolbar()
+    }
+
+    /** Direction du sud sur le plan (selon le nord du projet). */
+    private fun southDir(): Vec2 {
+        val a = Math.toRadians(state.project.north.toDouble())
+        return Vec2(-kotlin.math.sin(a).toFloat(), kotlin.math.cos(a).toFloat())
+    }
+
+    /** Crée le terrain du jardin autour de la maison (plus grand côté sud). */
+    private fun addGarden(select: Boolean): com.ambroise.plan3d.model.Zone {
+        val p = state.project
+        p.zones.firstOrNull { it.type == "terrain" }?.let { t ->
+            if (select) { state.select(Selection.ZoneSel(t.id)); state.setTool(Tool.SELECT) }
+            return t
+        }
+        state.checkpoint()
+        val b = com.ambroise.plan3d.model.Bounds.of(p.walls.flatMap { listOf(it.a, it.b) })
+        var x0 = (b?.minX ?: -5f) - 5f; var x1 = (b?.maxX ?: 5f) + 5f
+        var y0 = (b?.minY ?: -5f) - 5f; var y1 = (b?.maxY ?: 5f) + 5f
+        val sd = southDir()
+        if (kotlin.math.abs(sd.x) > kotlin.math.abs(sd.y)) { if (sd.x > 0) x1 += 8f else x0 -= 8f } else { if (sd.y > 0) y1 += 8f else y0 -= 8f }
+        val old = state.pendingZone
+        state.pendingZone = "terrain"
+        val z = state.addZone(Vec2(x0, y0), Vec2(x1, y1))
+        z.name = "Jardin"
+        state.pendingZone = old
+        state.changed()
+        rebuildToolbar()
+        if (select) {
+            state.select(Selection.ZoneSel(z.id))
+            state.setTool(Tool.SELECT)
+            Ui.toast(this, "Jardin créé : trace une terrasse, une pelouse, un potager… avec l'outil Zone 🌿")
+        }
+        return z
+    }
+
+    /** Ajoute une piscine côté sud de la maison, puis ouvre le studio. */
+    private fun addPool() {
+        val p = state.project
+        val garden = p.zones.firstOrNull { it.type == "terrain" } ?: addGarden(false)
+        state.checkpoint()
+        val b = com.ambroise.plan3d.model.Bounds.of(p.walls.flatMap { listOf(it.a, it.b) })
+        val sd = southDir()
+        val alongX = kotlin.math.abs(sd.y) >= kotlin.math.abs(sd.x)
+        val l = 8f
+        val w = 4f
+        val c = if (b != null) {
+            val half = if (alongX) b.height / 2f else b.width / 2f
+            b.center + sd * (half + 2.5f + w / 2f + 1.2f)
+        } else Geo.centroid(garden.points)
+        val hx = if (alongX) l / 2f else w / 2f
+        val hy = if (alongX) w / 2f else l / 2f
+        val old = state.pendingZone
+        state.pendingZone = "piscine"
+        val z = state.addZone(Vec2(c.x - hx, c.y - hy), Vec2(c.x + hx, c.y + hy))
+        state.pendingZone = old
+        z.name = "Piscine"
+        // le jardin s'agrandit si la piscine dépasse
+        val pb = com.ambroise.plan3d.model.Bounds.of(Geo.offsetPolygon(z.points, z.border + 2f))
+        val gb = com.ambroise.plan3d.model.Bounds.of(garden.points)
+        if (pb != null && gb != null && garden.points.size == 4 && (pb.minX < gb.minX || pb.maxX > gb.maxX || pb.minY < gb.minY || pb.maxY > gb.maxY)) {
+            val nx0 = minOf(pb.minX, gb.minX); val nx1 = maxOf(pb.maxX, gb.maxX)
+            val ny0 = minOf(pb.minY, gb.minY); val ny1 = maxOf(pb.maxY, gb.maxY)
+            garden.points.clear()
+            garden.points.addAll(listOf(Vec2(nx0, ny0), Vec2(nx1, ny0), Vec2(nx1, ny1), Vec2(nx0, ny1)))
+            garden.alts.clear()
+        }
+        state.changed()
+        rebuildToolbar()
+        state.select(Selection.ZoneSel(z.id))
+        state.setTool(Tool.SELECT)
+        openPoolStudio(z)
+    }
+
+    private fun openPoolStudio(z: com.ambroise.plan3d.model.Zone) {
+        handler.removeCallbacks(saveTask)
+        store.save(state.project)
+        @Suppress("DEPRECATION")
+        startActivityForResult(
+            Intent(this, PoolDesignerActivity::class.java)
+                .putExtra(PoolDesignerActivity.EXTRA_PROJECT, state.project.id)
+                .putExtra(PoolDesignerActivity.EXTRA_ZONE, z.id),
+            REQ_POOL
+        )
+    }
+
     private fun zoneCatalogPanel() {
         add(Ui.section(this, "🌿  Zones d'extérieur"), 0)
         add(Ui.tip(this, toolTip()), 0)
@@ -950,8 +1093,8 @@ class EditorActivity : Activity() {
                 }.apply { textSize = 12.5f }
             }.toTypedArray())
         }
-        if (zt.materials.isNotEmpty()) {
-            add(Ui.section(this, if (z.type == "piscine") "Plage" else "Matériau"))
+        if (zt.materials.isNotEmpty() && z.type != "piscine") {
+            add(Ui.section(this, "Matériau"))
             zt.materials.chunked(3).forEach { row ->
                 addButtons(*row.map { (k, l) ->
                     Ui.button(this, l, if (z.material == k) Ui.Style.CHIP_ON else Ui.Style.CHIP) { edit { z.material = k }; rebuildPanel() }.apply { textSize = 13f }
@@ -961,15 +1104,14 @@ class EditorActivity : Activity() {
         when (z.type) {
             "terrasse" -> add(Ui.numberField(this, "Hauteur", z.height * 100f, "cm") { v -> edit { z.height = (v / 100f).coerceIn(0f, 3f) } }, 8)
             "piscine" -> {
-                add(Ui.section(this, "Forme"))
-                addButtons(*listOf("rect" to "▭ Rectangle", "ronde" to "◯ Ronde", "haricot" to "🫘 Haricot").map { (k, l) ->
-                    Ui.button(this, l, if (z.shape == k) Ui.Style.CHIP_ON else Ui.Style.CHIP) { edit { state.setZoneShape(z, k) }; rebuildPanel() }.apply { textSize = 13f }
-                }.toTypedArray())
-                add(Ui.numberField(this, "Profondeur moyenne", z.depth * 100f, "cm") { v -> edit { z.depth = (v / 100f).coerceIn(0.3f, 4f) } }, 8)
-                add(Ui.numberField(this, "Largeur de la plage", z.border * 100f, "cm") { v -> edit { z.border = (v / 100f).coerceIn(0f, 6f) } }, 0)
-                addButtons(Ui.button(this, if (z.stairs) "🪜  Escalier : oui" else "🪜  Escalier : non", if (z.stairs) Ui.Style.CHIP_ON else Ui.Style.CHIP) { edit { z.stairs = !z.stairs }; rebuildPanel() })
-                val vol = z.area * z.depth
-                add(Ui.tip(this, "💧 Volume d'eau : ${String.format(Locale.FRANCE, "%.1f", vol)} m³, soit ${String.format(Locale.FRANCE, "%,d", (vol * 1000f).toInt())} litres."), 8)
+                val P = com.ambroise.plan3d.model.Pool
+                P.init(z)
+                val vol = P.volume(z)
+                add(Ui.tip(this, "${P.shapes.firstOrNull { it.id == P.shape(z) }?.label ?: "Piscine"} · ${P.implantations.firstOrNull { it.id == P.implantation(z) }?.label?.lowercase()} · " +
+                    "${String.format(Locale.FRANCE, "%.1f", P.pmin(z))} → ${String.format(Locale.FRANCE, "%.1f", P.pmax(z))} m\n" +
+                    "💧 ${String.format(Locale.FRANCE, "%.1f", vol)} m³, soit ${String.format(Locale.FRANCE, "%,d", (vol * 1000f).toInt())} litres"), 8)
+                addButtons(Ui.button(this, "🎨  Ouvrir le studio piscine", Ui.Style.PRIMARY) { openPoolStudio(z) })
+                add(Ui.text(this, "Forme, profondeur, revêtement et couleur, margelles, escalier, toboggan, plongeoir, cascade, spa, éclairage, couverture, chauffage… avec aperçu 3D.", 12.5f, Palette.TEXT_SOFT), 4)
             }
             "bassin" -> add(Ui.numberField(this, "Profondeur", z.depth * 100f, "cm") { v -> edit { z.depth = (v / 100f).coerceIn(0.1f, 3f) } }, 8)
             "dalle" -> add(Ui.numberField(this, "Épaisseur", z.depth * 100f, "cm") { v -> edit { z.depth = (v / 100f).coerceIn(0.05f, 0.5f) } }, 8)
@@ -999,7 +1141,7 @@ class EditorActivity : Activity() {
         val q = O.quantities(state.project, z)
         if (q.isNotEmpty()) {
             add(Ui.section(this, "Quantités"))
-            add(Ui.text(this, q.joinToString("\n") { l -> "• ${l.label} : ${fmtQty(l.qty, l.unit)}" + if (l.unitPrice > 0f) "  ≈ ${euros(l.total)}" else "" }, 13.5f, Palette.TEXT), 0)
+            add(Ui.text(this, q.joinToString("\n") { l -> "• ${l.label}" + (if (l.unit.isNotEmpty()) " : ${fmtQty(l.qty, l.unit)}" else "") + if (l.unitPrice > 0f) "  ≈ ${euros(l.total)}" else "" }, 13.5f, Palette.TEXT), 0)
         }
         add(Ui.section(this, "Actions"))
         addButtons(
@@ -1018,6 +1160,7 @@ class EditorActivity : Activity() {
     }
 
     private fun fmtQty(v: Float, unit: String): String = when (unit) {
+        "" -> ""
         "u", "sacs" -> "${kotlin.math.ceil(v).toInt()} $unit".replace(" u", "")
         "L" -> String.format(Locale.FRANCE, "%,d L", v.toInt())
         else -> String.format(Locale.FRANCE, "%.1f %s", v, unit)
@@ -1077,7 +1220,7 @@ class EditorActivity : Activity() {
             val sb = StringBuilder()
             for ((g, lines) in q.groupBy { it.group }) {
                 sb.append(g).append('\n')
-                for (l in lines) sb.append("   • ${l.label} : ${fmtQty(l.qty, l.unit)}" + (if (l.unitPrice > 0f) "  ≈ ${euros(l.total)}" else "") + "\n")
+                for (l in lines) sb.append("   • ${l.label}" + (if (l.unit.isNotEmpty()) " : ${fmtQty(l.qty, l.unit)}" else "") + (if (l.unitPrice > 0f) "  ≈ ${euros(l.total)}" else "") + "\n")
             }
             add(Ui.text(this, sb.toString().trimEnd(), 13f, Palette.TEXT), 0)
             val total = q.sumOf { it.total.toDouble() }.toFloat()
@@ -1420,6 +1563,18 @@ class EditorActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_POOL) {
+            if (resultCode == RESULT_OK) store.load(state.project.id)?.let { fresh ->
+                state.checkpoint()
+                val sel = state.selection
+                state.project.loadFrom(fresh)
+                state.select(sel)
+                state.validateSelection()
+                state.changed()
+                rebuildPanel()
+            }
+            return
+        }
         if (requestCode == REQ_INSPI) {
             // L'écran Inspirations a pu changer les couleurs, ajouter des meubles ou des inspirations.
             store.load(state.project.id)?.let { fresh ->

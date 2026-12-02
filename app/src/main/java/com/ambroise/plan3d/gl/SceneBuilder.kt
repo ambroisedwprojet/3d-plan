@@ -10,6 +10,7 @@ import com.ambroise.plan3d.model.Part
 import com.ambroise.plan3d.model3d.ModelStore
 import com.ambroise.plan3d.model.Project
 import com.ambroise.plan3d.model.Outdoor
+import com.ambroise.plan3d.model.Pool
 import com.ambroise.plan3d.model.Vec2
 import kotlin.math.atan2
 import kotlin.math.max
@@ -31,7 +32,7 @@ class Box3(
 )
 
 /** Triangles (position + normale) d'une même couleur ; la matière est plaquée en coordonnées du monde. */
-class MeshBatch(val color: Int, val data: FloatArray, val tex: String? = null, val texScale: Float = 1f) {
+class MeshBatch(val color: Int, val data: FloatArray, val tex: String? = null, val texScale: Float = 1f, val alpha: Float = 1f) {
     val vertexCount: Int get() = data.size / 6
 }
 
@@ -41,7 +42,9 @@ class ModelInst(val model: FloatArray, val key: String, val highlight: Boolean, 
 /** lights = positions (x, y, z) des lampes allumées en vue de nuit. */
 class SceneData(
     val boxes: List<Box3>, val meshes: List<MeshBatch>, val version: Int,
-    val lights: FloatArray = FloatArray(0), val models: List<ModelInst> = emptyList()
+    val lights: FloatArray = FloatArray(0), val models: List<ModelInst> = emptyList(),
+    /** Couleur (r, g, b) de chaque lampe ; chaude par défaut. */
+    val lightColors: FloatArray = FloatArray(0)
 ) {
     companion object {
         val EMPTY = SceneData(emptyList(), emptyList(), -1)
@@ -95,14 +98,33 @@ object SceneBuilder {
     }
 
     /** Ajoute un prisme (polygone extrudé de y0 à y1) ; altitudes facultatives pour le dessus. */
+    /** Trous à percer dans une surface pour les piscines qu'elle contient. */
+    private var poolHoles: List<List<Vec2>> = emptyList()
+
+    private fun holesIn(pts: List<Vec2>): List<List<Vec2>> = poolHoles.filter { h -> h.all { Geo.pointInPolygon(it, pts) } }
+
     private fun prism(pts: List<Vec2>, y0: Float, y1: Float, color: Int, tex: String?, scale: Float, meshes: ArrayList<MeshBatch>, alts: List<Float>? = null, sides: Boolean = true) {
         if (pts.size < 3) return
         val d = ArrayList<Float>()
         fun v(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float) { d.add(x); d.add(y); d.add(z); d.add(nx); d.add(ny); d.add(nz) }
-        val idx = Geo.triangulate(pts)
-        for (i in idx) {
-            val q = pts[i]
-            v(q.x, y1 + (alts?.getOrNull(i) ?: 0f), q.y, 0f, 1f, 0f)
+        val holes = holesIn(pts)
+        if (holes.isEmpty()) {
+            val idx = Geo.triangulate(pts)
+            for (i in idx) {
+                val q = pts[i]
+                v(q.x, y1 + (alts?.getOrNull(i) ?: 0f), q.y, 0f, 1f, 0f)
+            }
+        } else {
+            var poly: List<Vec2> = pts
+            var idx: List<Int> = Geo.triangulate(pts)
+            for (h in holes) { val r = Geo.withHole(poly, h); poly = r.first; idx = r.second }
+            // altitude : celle du sommet d'origine le plus proche
+            for (i in idx) {
+                val q = poly[i]
+                val k = pts.indices.minByOrNull { pts[it].dist(q) } ?: 0
+                val alt = if (q.dist(pts[k]) < 1e-3f) (alts?.getOrNull(k) ?: 0f) else 0f
+                v(q.x, y1 + alt, q.y, 0f, 1f, 0f)
+            }
         }
         if (sides) {
             for (i in pts.indices) {
@@ -128,7 +150,7 @@ object SceneBuilder {
     }
 
     /** Zones d'extérieur : terrain, terrasses, piscines, pelouses, massifs, potagers, allées, bassins, dalles. */
-    private fun buildZones(p: Project, boxes: ArrayList<Box3>, meshes: ArrayList<MeshBatch>) {
+    private fun buildZones(p: Project, boxes: ArrayList<Box3>, meshes: ArrayList<MeshBatch>, lights: ArrayList<Float>, lightCols: ArrayList<Float>) {
         for (z in p.zones) {
             if (z.points.size < 3) continue
             when (z.type) {
@@ -159,30 +181,7 @@ object SceneBuilder {
                     }
                     prism(z.points, 0f, maxOf(0.02f, z.height), col, tex, if (tex == "b:carrelage") 1.2f else 1.8f, meshes)
                 }
-                "piscine" -> {
-                    if (z.border > 0f) {
-                        val (tex, col) = when (z.material) {
-                            "bois" -> "b:bois_terrasse" to 0xFF9A7452.toInt()
-                            "composite" -> "b:composite" to 0xFF7A6E66.toInt()
-                            else -> "b:dalles" to 0xFFD8C7A8.toInt()
-                        }
-                        prism(Geo.offsetPolygon(z.points, z.border), 0f, 0.05f, col, tex, 1.2f, meshes)
-                    }
-                    prism(Geo.offsetPolygon(z.points, 0.3f), 0f, 0.065f, 0xFFF1EEE8.toInt(), null, 1f, meshes)
-                    prism(z.points, 0f, 0.07f, 0xFF4FA3C7.toInt(), "b:eau", 2.0f, meshes)
-                    if (z.stairs) {
-                        val bb = com.ambroise.plan3d.model.Bounds.of(z.points)
-                        if (bb != null) {
-                            val sw = minOf(1.6f, bb.width * 0.35f, bb.height * 0.6f)
-                            for (k in 0 until 3) {
-                                val x = bb.minX + 0.35f + k * 0.3f + 0.15f
-                                if (Geo.pointInPolygon(Vec2(x, bb.center.y), z.points)) {
-                                    boxes.add(Box3(box(x, 0.072f, bb.center.y, 0f, 0.28f, 0.004f, sw), 0xFFDDF2F8.toInt(), 0.55f, false))
-                                }
-                            }
-                        }
-                    }
-                }
+                "piscine" -> PoolBuilder.build(z, boxes, meshes, lights, lightCols)
                 "pelouse" -> prism(z.points, 0f, 0.012f, if (z.material == "synthetique") 0xFF7DBA55.toInt() else 0xFF9CC07A.toInt(), "b:herbe", 1.6f, meshes, sides = false)
                 "massif", "potager" -> {
                     val pot = z.type == "potager"
@@ -243,24 +242,31 @@ object SceneBuilder {
         val gc = b?.center ?: Vec2(0f, 0f)
         val gw = (b?.width ?: 0f) + 30f
         val gd = (b?.height ?: 0f) + 30f
-        if (p.exterior) {
+        val lightCols = ArrayList<Float>()
+        poolHoles = p.zones.filter { it.type == "piscine" && it.points.size >= 3 && Pool.implantation(it) != "horssol" }.map { it.points }
+        val outdoor = p.exterior || p.zones.isNotEmpty()
+        if (poolHoles.isNotEmpty()) {
+            val rect = listOf(Vec2(gc.x - gw / 2f, gc.y - gd / 2f), Vec2(gc.x + gw / 2f, gc.y - gd / 2f), Vec2(gc.x + gw / 2f, gc.y + gd / 2f), Vec2(gc.x - gw / 2f, gc.y + gd / 2f))
+            prism(rect, -0.05f, -0.01f, if (outdoor) 0xFF9CC07A.toInt() else 0xFFE7E3DC.toInt(), if (outdoor) "b:herbe" else null, 2.5f, meshes, sides = false)
+        } else if (outdoor) {
             boxes.add(Box3(box(gc.x, -0.03f, gc.y, 0f, gw, 0.04f, gd), 0xFF9CC07A.toInt(), 1f, false,
                 tex = "b:herbe", texScale = 2.5f, size = floatArrayOf(gw, 0.04f, gd)))
         } else {
             boxes.add(Box3(box(gc.x, -0.03f, gc.y, 0f, gw, 0.04f, gd), 0xFFE7E3DC.toInt(), 1f, false))
         }
-        buildZones(p, boxes, meshes)
+        buildZones(p, boxes, meshes, lights, lightCols)
 
         p.ensureLevels()
         for (li in p.levels.indices) {
             if (li > p.activeLevel && !allLevels) continue
             val active = li == p.activeLevel
-            buildLevel(p, li, boxes, meshes, lights, models,
+            buildLevel(p, li, boxes, meshes, lights, lightCols, models,
                 wallsCut && active, ceiling && active, if (active) selectedFurniture else -1L, showFixtures, if (active) selectedFixture else -1L)
         }
 
         counter++
-        return SceneData(boxes, meshes, counter, lights.toFloatArray(), models)
+        while (lightCols.size < lights.size) { lightCols.add(1f); lightCols.add(0.8f); lightCols.add(0.55f) }
+        return SceneData(boxes, meshes, counter, lights.toFloatArray(), models, lightCols.toFloatArray())
     }
 
     /** Trémies : contours des escaliers du niveau du dessous qui montent jusqu'à ce niveau. */
@@ -273,7 +279,7 @@ object SceneBuilder {
     }
 
     private fun buildLevel(
-        p: Project, li: Int, boxes: ArrayList<Box3>, meshes: ArrayList<MeshBatch>, lights: ArrayList<Float>, models: ArrayList<ModelInst>,
+        p: Project, li: Int, boxes: ArrayList<Box3>, meshes: ArrayList<MeshBatch>, lights: ArrayList<Float>, lightCols: ArrayList<Float>, models: ArrayList<ModelInst>,
         wallsCut: Boolean, ceiling: Boolean, selectedFurniture: Long, showFixtures: Boolean, selectedFixture: Long
     ) {
         val y0 = p.level(li).elevation
@@ -391,6 +397,7 @@ object SceneBuilder {
             if (lamp != null) {
                 val q = f.localToPlan(lamp[0], lamp[2])
                 lights.add(q.x); lights.add(y0 + f.elevation + lamp[1]); lights.add(q.y)
+                lightCols.add(1f); lightCols.add(0.8f); lightCols.add(0.55f)
             }
             val lampColor = if (lamp != null) f.color2 else 0
             for (part in FurnitureCatalog.parts(f)) {
@@ -418,6 +425,7 @@ object SceneBuilder {
                 val hl = fx.id == selectedFixture
                 if (fx.type == "plafonnier" || fx.type == "spot") {
                     lights.add(fx.x); lights.add(y0 + fx.z - fx.h / 2f - 0.05f); lights.add(fx.y)
+                    lightCols.add(1f); lightCols.add(0.8f); lightCols.add(0.55f)
                 }
                 val glow = fx.type == "plafonnier" || fx.type == "spot"
                 for (part in FixtureCatalog.parts(fx)) {

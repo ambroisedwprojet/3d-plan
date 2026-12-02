@@ -422,7 +422,7 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
         dragZone = null
         val sz = state.selectedZone()
         if (sz != null) {
-            val editable = sz.type != "piscine" || sz.shape == "rect"
+            val editable = sz.type != "piscine" || com.ambroise.plan3d.model.Pool.shape(sz) in setOf("rect", "libre", "couloir", "L")
             if (editable) {
                 val vi = sz.points.indices.minByOrNull { sz.points[it].dist(p) }
                 if (vi != null && sz.points[vi].dist(p) < t * 1.3f) {
@@ -514,9 +514,18 @@ class PlanView(context: Context, private val state: EditorState) : View(context)
                         if (dragZoneVertex >= 0) {
                             val to = if (state.snapping) state.snapPoint(p, t).p else p
                             dz.points[dragZoneVertex] = to
+                            if (dz.type == "piscine") {
+                                com.ambroise.plan3d.model.Pool.set(dz, "forme", "libre")
+                                com.ambroise.plan3d.model.Pool.updateDepth(dz)
+                            }
                         } else {
                             val d = p - last
                             for (i in dz.points.indices) dz.points[i] = dz.points[i] + d
+                            if (dz.type == "piscine") {
+                                val P = com.ambroise.plan3d.model.Pool
+                                P.set(dz, "cx", P.f(dz, "cx", 0f) + d.x)
+                                P.set(dz, "cy", P.f(dz, "cy", 0f) + d.y)
+                            }
                         }
                         dragZoneLast = p
                         state.changed()

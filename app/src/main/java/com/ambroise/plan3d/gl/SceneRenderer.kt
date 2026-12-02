@@ -69,6 +69,7 @@ class SceneRenderer(
     private var uShadow = 0
     private var uLights = 0
     private var uLightCount = 0
+    private var uLightCols = 0
 
     private var cubeVbo = 0
     private var cylVbo = 0
@@ -131,6 +132,7 @@ class SceneRenderer(
         uniform float uEmissive;
         uniform float uShadow;
         uniform vec3 uLights[8];
+        uniform vec3 uLightCols[8];
         uniform int uLightCount;
         void main() {
             if (uShadow > 0.5) {
@@ -166,7 +168,7 @@ class SceneRenderer(
                     float d2 = dot(d, d);
                     vec3 l = d * inversesqrt(max(d2, 0.0001));
                     float nd = max(dot(n, l), 0.0) * 0.8 + 0.2;
-                    acc += vec3(1.0, 0.80, 0.55) * nd * 1.7 / (1.0 + d2 * 0.85);
+                    acc += uLightCols[i] * nd * 1.7 / (1.0 + d2 * 0.85);
                 }
                 col = base * acc;
                 if (uEmissive > 0.5) col = mix(base, vec3(1.0, 0.92, 0.72), 0.65) * 1.15;
@@ -197,6 +199,7 @@ class SceneRenderer(
         uShadow = GLES20.glGetUniformLocation(program, "uShadow")
         uLights = GLES20.glGetUniformLocation(program, "uLights")
         uLightCount = GLES20.glGetUniformLocation(program, "uLightCount")
+        uLightCols = GLES20.glGetUniformLocation(program, "uLightCols")
         uNormalScale = GLES20.glGetUniformLocation(program, "uNormalScale")
         gpuModels.clear()
 
@@ -369,7 +372,11 @@ class SceneRenderer(
         GLES20.glUniform3f(uNormalScale, 1f, 1f, 1f)
         val nl = minOf(8, s.lights.size / 3)
         GLES20.glUniform1i(uLightCount, nl)
-        if (nl > 0) GLES20.glUniform3fv(uLights, nl, s.lights, 0)
+        if (nl > 0) {
+            GLES20.glUniform3fv(uLights, nl, s.lights, 0)
+            val cols = FloatArray(nl * 3) { i -> if (i < s.lightColors.size) s.lightColors[i] else floatArrayOf(1f, 0.8f, 0.55f)[i % 3] }
+            GLES20.glUniform3fv(uLightCols, nl, cols, 0)
+        }
 
         if (s.version != meshVersion) uploadMeshes(s)
 
@@ -380,6 +387,7 @@ class SceneRenderer(
             GLES20.glUniform1f(uHighlight, 0f)
             for (i in s.meshes.indices) {
                 val m = s.meshes[i]
+                if (m.alpha < 0.99f) continue
                 setTexture(m.tex, m.texScale, null, null)
                 bindVbo(meshVbo)
                 setColor(m.color, 1f)
@@ -472,10 +480,24 @@ class SceneRenderer(
             GLES20.glDisable(GLES20.GL_BLEND)
         }
 
-        // Formes transparentes (vitres, verre)
+        // Formes transparentes (vitres, verre, eau)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glDepthMask(false)
+        if (s.meshes.isNotEmpty() && meshOffsets.size == s.meshes.size) {
+            GLES20.glUniformMatrix4fv(uMVP, 1, false, vp, 0)
+            GLES20.glUniformMatrix4fv(uModel, 1, false, identity, 0)
+            GLES20.glUniform1f(uHighlight, 0f)
+            for (i in s.meshes.indices) {
+                val m = s.meshes[i]
+                if (m.alpha >= 0.99f) continue
+                setTexture(m.tex, m.texScale, null, null)
+                bindVbo(meshVbo)
+                setColor(m.color, m.alpha)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, meshOffsets[i], m.vertexCount)
+            }
+            setTexture(null, 1f, null, null)
+        }
         bound = -1
         for (bx in s.boxes) {
             if (bx.alpha >= 0.99f) continue

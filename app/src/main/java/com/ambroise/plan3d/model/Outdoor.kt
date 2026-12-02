@@ -31,11 +31,13 @@ class Zone(
     var border: Float = 0f,
     var stairs: Boolean = false,
     var name: String? = null,
-    val alts: MutableList<Float> = ArrayList()
+    val alts: MutableList<Float> = ArrayList(),
+    /** Réglages détaillés (piscine : forme, revêtement, équipements…). */
+    val props: HashMap<String, String> = HashMap()
 ) {
     val area: Float get() = abs(Geo.polygonArea(points))
     val perimeter: Float get() = Geo.perimeter(points)
-    fun copy() = Zone(id, type, points.map { Vec2(it.x, it.y) }.toMutableList(), material, depth, height, shape, border, stairs, name, alts.toMutableList())
+    fun copy() = Zone(id, type, points.map { Vec2(it.x, it.y) }.toMutableList(), material, depth, height, shape, border, stairs, name, alts.toMutableList(), HashMap(props))
     fun alt(i: Int): Float = alts.getOrElse(i) { 0f }
 }
 
@@ -65,7 +67,7 @@ object Outdoor {
     fun defaults(z: Zone) {
         when (z.type) {
             "terrasse" -> { if (z.material.isEmpty()) z.material = "bois"; if (z.height == 0f) z.height = 0.1f }
-            "piscine" -> { if (z.material.isEmpty()) z.material = "dalles"; if (z.depth == 0f) z.depth = 1.5f; if (z.border == 0f) z.border = 1.0f; z.stairs = true }
+            "piscine" -> { if (z.material.isEmpty()) z.material = "dalles"; if (z.border == 0f) z.border = 1.0f; z.stairs = true; Pool.init(z) }
             "pelouse" -> if (z.material.isEmpty()) z.material = "semis"
             "allee" -> if (z.material.isEmpty()) z.material = "gravier"
             "bassin" -> if (z.depth == 0f) z.depth = 0.6f
@@ -303,16 +305,9 @@ object Outdoor {
                     }
                 }
                 "piscine" -> {
-                    val vol = a * z.depth
-                    add(name, "Bassin", a, "m²", "piscine_m2")
-                    add(name, "Volume d'eau", vol * 1000f, "L", null)
-                    add(name, "Eau pour le remplissage", vol, "m³", "eau_m3")
-                    add(name, "Terre à excaver (bassin + 30 cm)", Geo.polygonArea(Geo.offsetPolygon(z.points, 0.3f)).let { abs(it) } * (z.depth + 0.2f), "m³", null)
-                    add(name, "Margelles", per, "m", "margelle_m")
-                    if (z.border > 0f) {
-                        val ring = abs(Geo.polygonArea(Geo.offsetPolygon(z.points, z.border))) - a
-                        add(name, "Plage (${z.border.let { Geo.length(it) }})", ring, "m²", "plage_m2")
-                    }
+                    Pool.init(z)
+                    add(name, "Volume d'eau", Pool.volume(z) * 1000f, "L", null)
+                    for ((label, price, _) in Pool.budget(z)) out.add(Line(name, label, 1f, "", null, price))
                 }
                 "pelouse" -> when (z.material) {
                     "rouleau" -> { add(name, "Gazon en rouleau (+5 %)", a * 1.05f, "m²", "gazon_rouleau_m2"); add(name, "Terre végétale 10 cm", a * 0.1f, "m³", "terre_m3") }
@@ -420,9 +415,12 @@ object Outdoor {
                     a <= 100f -> "déclaration préalable en mairie (permis de construire si un abri dépasse 1,80 m de haut)."
                     else -> "permis de construire."
                 })
-                out.add("🔒 Piscine enterrée : un dispositif de sécurité normalisé est obligatoire (barrière, alarme, couverture ou abri).")
             }
             "terrasse" -> if (z.height > 0.6f) out.add("🪵 Terrasse surélevée de plus de 60 cm : elle compte comme une construction (déclaration préalable au-delà de 5 m²).")
+        }
+        for (z in p.zones) if (z.type == "piscine") {
+            Pool.init(z)
+            out.addAll(Pool.reminders(z))
         }
         for (f in p.furniture) {
             val a = f.w * f.d

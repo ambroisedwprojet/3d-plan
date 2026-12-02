@@ -43,6 +43,7 @@ object ProjectJson {
                 for (q in z.points) { pts.put(q.x.toDouble()); pts.put(q.y.toDouble()) }
                 put("pts", pts)
                 if (z.alts.isNotEmpty()) { val al = JSONArray(); for (v in z.alts) al.put(v.toDouble()); put("alts", al) }
+                if (z.props.isNotEmpty()) put("props", JSONObject().apply { for ((k, v) in z.props) put(k, v) })
             })
         }
         o.put("zones", zs)
@@ -172,9 +173,11 @@ object ProjectJson {
             while (k + 1 < arr.length()) { pts.add(Vec2(arr.getDouble(k).toFloat(), arr.getDouble(k + 1).toFloat())); k += 2 }
             val alts = ArrayList<Float>()
             z.optJSONArray("alts")?.let { al -> for (j in 0 until al.length()) alts.add(al.getDouble(j).toFloat()) }
+            val props = HashMap<String, String>()
+            z.optJSONObject("props")?.let { pr -> val it = pr.keys(); while (it.hasNext()) { val k = it.next(); props[k] = pr.optString(k) } }
             p.zones.add(Zone(id, z.optString("type", "terrasse"), pts, z.optString("mat", ""), z.optDouble("depth", 0.0).toFloat(),
                 z.optDouble("height", 0.0).toFloat(), z.optString("shape", "rect"), z.optDouble("border", 0.0).toFloat(),
-                z.optBoolean("stairs", false), if (z.has("name")) z.optString("name") else null, alts))
+                z.optBoolean("stairs", false), if (z.has("name")) z.optString("name") else null, alts, props))
         }
         val walls = o.optJSONArray("walls") ?: JSONArray()
         for (i in 0 until walls.length()) {

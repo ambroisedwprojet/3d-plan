@@ -260,7 +260,7 @@ object CahierExporter {
                     listOf("Poste", "Détail", "Quantité", "Prix unit.", "Total"),
                     q.map { l ->
                         listOf(l.group, l.label,
-                            when (l.unit) { "u", "sacs" -> "${kotlin.math.ceil(l.qty).toInt()}"; "L" -> String.format(Locale.FRANCE, "%,d L", l.qty.toInt()); else -> "${f1(l.qty)} ${l.unit}" },
+                            when (l.unit) { "" -> ""; "u", "sacs" -> "${kotlin.math.ceil(l.qty).toInt()}"; "L" -> String.format(Locale.FRANCE, "%,d L", l.qty.toInt()); else -> "${f1(l.qty)} ${l.unit}" },
                             if (l.unitPrice > 0f) euros(l.unitPrice) else "", if (l.unitPrice > 0f) euros(l.total) else "")
                     },
                     listOf(0.18f, 0.40f, 0.14f, 0.13f, 0.15f)
