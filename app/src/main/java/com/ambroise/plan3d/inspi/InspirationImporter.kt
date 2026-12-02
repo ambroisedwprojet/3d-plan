@@ -32,6 +32,12 @@ object InspirationImporter {
         return save(ctx, bmp, source)
     }
 
+    /** Image déjà téléchargée (recherche d'images). */
+    fun fromBytes(ctx: Context, bytes: ByteArray, source: String?): Inspiration? {
+        val bmp = decode(bytes) ?: return null
+        return save(ctx, bmp, source)
+    }
+
     /** Lien vers une image ou vers une page (épingle Pinterest, Instagram, Houzz, boutique…). */
     fun fromUrl(ctx: Context, url: String): Inspiration? {
         val first = download(url)

@@ -4,6 +4,7 @@ import android.opengl.Matrix
 import com.ambroise.plan3d.model.FixtureCatalog
 import com.ambroise.plan3d.model.FurnitureCatalog
 import com.ambroise.plan3d.model.Mount
+import com.ambroise.plan3d.model.Finish
 import com.ambroise.plan3d.model.Geo
 import com.ambroise.plan3d.model.OpeningType
 import com.ambroise.plan3d.model.Part
@@ -53,6 +54,8 @@ class SceneData(
 
 object SceneBuilder {
     private var counter = 0
+    /** Marqueur « surface de mur » (jamais une vraie couleur : transparente). */
+    private const val WALL = 0x00010203
 
     private fun box(cx: Float, cy: Float, cz: Float, angleDeg: Float, sx: Float, sy: Float, sz: Float): FloatArray {
         val m = FloatArray(16)
@@ -287,6 +290,15 @@ object SceneBuilder {
         val cutH = if (wallsCut) min(1.05f, H) else H
         val walls = p.wallsOf(li)
         val openings = p.openingsOf(li)
+        val faces = p.roomsOf(li)
+        val styles = faces.map { p.styleOf(it, li) }
+        val anyStyle = styles.any { it != null }
+        /** Finition du côté d'un mur : style de la pièce qui s'y trouve, sinon celle du projet. */
+        fun sideFinish(q: Vec2): Finish {
+            if (!anyStyle) return p.wallFinish(null)
+            for (i in faces.indices) if (styles[i]?.hasWalls == true && Geo.pointInPolygon(q, faces[i].points)) return p.wallFinish(styles[i])
+            return p.wallFinish(null)
+        }
 
         // Murs, découpés autour des portes et fenêtres
         for (w in walls) {
@@ -304,28 +316,43 @@ object SceneBuilder {
             }
             val ops = openings.filter { it.wallId == w.id }.sortedBy { it.t }
             val ext = w.thickness / 2f
+            // les deux faces du mur peuvent appartenir à des pièces habillées différemment
+            val nrm = dir.perp()
+            val midW = w.a + dir * (len / 2f)
+            val sideA = sideFinish(midW + nrm * (w.thickness / 2f + 0.06f))
+            val sideB = sideFinish(midW - nrm * (w.thickness / 2f + 0.06f))
+            val split = sideA.key != sideB.key
             fun piece(s0: Float, s1: Float, ya: Float, yb: Float, color: Int, alpha: Float = 1f, thick: Float = w.thickness) {
                 if (s1 - s0 < 0.002f || yb - ya < 0.002f) return
                 val mid = w.a + dir * ((s0 + s1) / 2f)
-                val isWall = color == p.wallColor && thick == w.thickness
-                val tex = if (isWall) p.wallTexture else null
-                boxes.add(Box3(
-                    box(mid.x, y0 + (ya + yb) / 2f, mid.y, ang, s1 - s0, yb - ya, thick), color, alpha, false,
-                    tex = tex, texScale = p.wallTexScale,
-                    size = if (tex != null) floatArrayOf(s1 - s0, yb - ya, thick) else null,
-                    texOff = if (tex != null) floatArrayOf((s0 + s1) / 2f, y0 + (ya + yb) / 2f, 0f) else null
-                ))
+                val isWall = color == WALL && thick == w.thickness
+                if (!isWall) {
+                    boxes.add(Box3(box(mid.x, y0 + (ya + yb) / 2f, mid.y, ang, s1 - s0, yb - ya, thick), color, alpha, false))
+                    return
+                }
+                val parts = if (split) listOf(sideA to nrm * (thick / 4f), sideB to nrm * (-thick / 4f)) else listOf(sideA to Vec2(0f, 0f))
+                val t = if (split) thick / 2f else thick
+                for ((fin, off) in parts) {
+                    val tex = fin.texture
+                    val c = mid + off
+                    boxes.add(Box3(
+                        box(c.x, y0 + (ya + yb) / 2f, c.y, ang, s1 - s0, yb - ya, t), fin.color, alpha, false,
+                        tex = tex, texScale = fin.texScale,
+                        size = if (tex != null) floatArrayOf(s1 - s0, yb - ya, t) else null,
+                        texOff = if (tex != null) floatArrayOf((s0 + s1) / 2f, y0 + (ya + yb) / 2f, 0f) else null
+                    ))
+                }
             }
             var cursor = -ext
             for (o in ops) {
                 val c = o.t * len
                 val s0 = max(cursor, c - o.width / 2f)
                 val s1 = min(len + ext, c + o.width / 2f)
-                piece(cursor, s0, 0f, cutH, p.wallColor)
+                piece(cursor, s0, 0f, cutH, WALL)
                 val bottom = if (o.type == OpeningType.DOOR) 0f else o.sill
                 val top = min(H, bottom + o.height)
-                if (bottom > 0f) piece(s0, s1, 0f, min(bottom, cutH), p.wallColor)
-                if (top < cutH) piece(s0, s1, top, cutH, p.wallColor)
+                if (bottom > 0f) piece(s0, s1, 0f, min(bottom, cutH), WALL)
+                if (top < cutH) piece(s0, s1, top, cutH, WALL)
                 if (o.type == OpeningType.WINDOW) {
                     val gy1 = min(top, cutH)
                     if (gy1 > bottom) {
@@ -339,15 +366,17 @@ object SceneBuilder {
                 }
                 cursor = max(cursor, s1)
             }
-            piece(cursor, len + ext, 0f, cutH, p.wallColor)
+            piece(cursor, len + ext, 0f, cutH, WALL)
         }
 
         // Sols (et plafonds) de chaque pièce ; dalle et trémies pour les étages
         val holes = stairHoles(p, li)
-        val floorData = ArrayList<Float>()
+        val floors = LinkedHashMap<String, Pair<Finish, ArrayList<Float>>>()
         val ceilData = ArrayList<Float>()
         val slabData = ArrayList<Float>()
-        for (face in p.roomsOf(li)) {
+        for ((fi, face) in faces.withIndex()) {
+            val fin = p.floorFinish(styles[fi])
+            val floorData = floors.getOrPut(fin.key) { fin to ArrayList() }.second
             val hole = holes.firstOrNull { h -> h.all { Geo.pointInPolygon(it, face.points) } }
             val (poly, idx) = if (hole != null) Geo.withHole(face.points, hole) else face.points to Geo.triangulate(face.points)
             for (i in idx) {
@@ -376,7 +405,7 @@ object SceneBuilder {
                 }
             }
         }
-        if (floorData.isNotEmpty()) meshes.add(MeshBatch(p.floorColor, floorData.toFloatArray(), p.floorTexture, p.floorTexScale))
+        for ((fin, data) in floors.values) if (data.isNotEmpty()) meshes.add(MeshBatch(fin.color, data.toFloatArray(), fin.texture, fin.texScale))
         if (slabData.isNotEmpty()) meshes.add(MeshBatch(0xFFEDEBE6.toInt(), slabData.toFloatArray()))
         if (ceilData.isNotEmpty()) meshes.add(MeshBatch(0xFFF7F6F3.toInt(), ceilData.toFloatArray()))
 

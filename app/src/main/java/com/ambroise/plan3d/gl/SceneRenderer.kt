@@ -7,6 +7,7 @@ import android.opengl.GLUtils
 import android.opengl.Matrix
 import android.util.Log
 import com.ambroise.plan3d.model.Part
+import com.ambroise.plan3d.model3d.MeshBatch3
 import com.ambroise.plan3d.model3d.MeshData
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -28,7 +29,11 @@ class SceneRenderer(
 ) : GLSurfaceView.Renderer {
 
     /** Maillage importé chargé sur la carte graphique. */
-    private class GpuModel(val vbo: Int, val colors: IntArray, val first: IntArray, val count: IntArray)
+    private class GpuModel(
+        val vbo: Int, val colors: IntArray, val first: IntArray, val count: IntArray,
+        /** Partie colorée sommet par sommet (modèles faits d'après une photo). */
+        val cvbo: Int, val cfirst: IntArray, val ccount: IntArray
+    )
     private val gpuModels = HashMap<String, GpuModel?>()
     private var uNormalScale = 0
 
@@ -52,6 +57,8 @@ class SceneRenderer(
     private var program = 0
     private var aPos = 0
     private var aNormal = 0
+    private var aColor = -1
+    private var uVCol = 0
     private var uMVP = 0
     private var uModel = 0
     private var uColor = 0
@@ -96,6 +103,8 @@ class SceneRenderer(
         uniform vec3 uNormalScale;
         attribute vec3 aPos;
         attribute vec3 aNormal;
+        attribute vec3 aColor;
+        varying vec3 vCol;
         varying vec3 vNormal;
         varying vec3 vWorld;
         varying vec3 vObj;
@@ -106,6 +115,7 @@ class SceneRenderer(
             vNormal = (uModel * vec4(aNormal * uNormalScale, 0.0)).xyz;
             vObj = aPos * uSize + uTexOff;
             vObjN = aNormal;
+            vCol = aColor;
             gl_Position = uMVP * vec4(aPos, 1.0);
         }
     """.trimIndent()
@@ -120,6 +130,8 @@ class SceneRenderer(
         varying vec3 vWorld;
         varying vec3 vObj;
         varying vec3 vObjN;
+        varying vec3 vCol;
+        uniform float uVCol;
         uniform vec4 uColor;
         uniform vec3 uLight;
         uniform vec3 uCam;
@@ -139,7 +151,7 @@ class SceneRenderer(
                 gl_FragColor = vec4(0.0, 0.0, 0.0, uColor.a);
                 return;
             }
-            vec3 base = uColor.rgb;
+            vec3 base = uVCol > 0.5 ? vCol : uColor.rgb;
             if (uTexOn > 0.5) {
                 vec3 an = abs(vObjN);
                 vec2 uv;
@@ -182,6 +194,8 @@ class SceneRenderer(
         program = GlUtil.program(vs, fs)
         aPos = GLES20.glGetAttribLocation(program, "aPos")
         aNormal = GLES20.glGetAttribLocation(program, "aNormal")
+        aColor = GLES20.glGetAttribLocation(program, "aColor")
+        uVCol = GLES20.glGetUniformLocation(program, "uVCol")
         uMVP = GLES20.glGetUniformLocation(program, "uMVP")
         uModel = GLES20.glGetUniformLocation(program, "uModel")
         uColor = GLES20.glGetUniformLocation(program, "uColor")
@@ -260,26 +274,34 @@ class SceneRenderer(
         try {
             val m = meshLoader(key)
             if (m != null && m.batches.isNotEmpty()) {
-                var total = 0
-                for (b in m.batches) total += b.data.size
-                val all = FloatArray(total)
-                val colors = IntArray(m.batches.size)
-                val first = IntArray(m.batches.size)
-                val count = IntArray(m.batches.size)
-                var off = 0
-                m.batches.forEachIndexed { i, b ->
-                    System.arraycopy(b.data, 0, all, off, b.data.size)
-                    colors[i] = b.color
-                    first[i] = off / 6
-                    count[i] = b.data.size / 6
-                    off += b.data.size
+                val plain = m.batches.filter { it.stride == 6 }
+                val vcol = m.batches.filter { it.stride == 9 }
+                fun upload(list: List<MeshBatch3>, stride: Int, first: IntArray, count: IntArray): Int {
+                    if (list.isEmpty()) return 0
+                    var total = 0
+                    for (b in list) total += b.data.size
+                    val all = FloatArray(total)
+                    var off = 0
+                    list.forEachIndexed { i, b ->
+                        System.arraycopy(b.data, 0, all, off, b.data.size)
+                        first[i] = off / stride
+                        count[i] = b.data.size / stride
+                        off += b.data.size
+                    }
+                    val ids = IntArray(1)
+                    GLES20.glGenBuffers(1, ids, 0)
+                    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, ids[0])
+                    GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, total * 4, GlUtil.floatBuffer(all), GLES20.GL_STATIC_DRAW)
+                    GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+                    return ids[0]
                 }
-                val ids = IntArray(1)
-                GLES20.glGenBuffers(1, ids, 0)
-                GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, ids[0])
-                GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, total * 4, GlUtil.floatBuffer(all), GLES20.GL_STATIC_DRAW)
-                GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
-                g = GpuModel(ids[0], colors, first, count)
+                val first = IntArray(plain.size)
+                val count = IntArray(plain.size)
+                val cfirst = IntArray(vcol.size)
+                val ccount = IntArray(vcol.size)
+                val vbo = upload(plain, 6, first, count)
+                val cvbo = upload(vcol, 9, cfirst, ccount)
+                g = GpuModel(vbo, IntArray(plain.size) { plain[it].color }, first, count, cvbo, cfirst, ccount)
             }
         } catch (t: Throwable) {
             Log.w("Plan3D", "modèle $key", t)
@@ -315,6 +337,23 @@ class SceneRenderer(
         GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 24, 0)
         GLES20.glEnableVertexAttribArray(aNormal)
         GLES20.glVertexAttribPointer(aNormal, 3, GLES20.GL_FLOAT, false, 24, 12)
+        if (aColor >= 0) {
+            GLES20.glDisableVertexAttribArray(aColor)
+            GLES20.glVertexAttrib3f(aColor, 1f, 1f, 1f)
+        }
+    }
+
+    /** Sommets avec couleur (position, normale, couleur). */
+    private fun bindVboColored(vbo: Int) {
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
+        GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, 36, 0)
+        GLES20.glEnableVertexAttribArray(aNormal)
+        GLES20.glVertexAttribPointer(aNormal, 3, GLES20.GL_FLOAT, false, 36, 12)
+        if (aColor >= 0) {
+            GLES20.glEnableVertexAttribArray(aColor)
+            GLES20.glVertexAttribPointer(aColor, 3, GLES20.GL_FLOAT, false, 36, 24)
+        }
     }
 
     private fun setColor(c: Int, alpha: Float) {
@@ -369,6 +408,7 @@ class SceneRenderer(
         GLES20.glUniform1f(uNight, if (isNight) 1f else 0f)
         GLES20.glUniform1f(uShadow, 0f)
         GLES20.glUniform1f(uEmissive, 0f)
+        GLES20.glUniform1f(uVCol, 0f)
         GLES20.glUniform3f(uNormalScale, 1f, 1f, 1f)
         val nl = minOf(8, s.lights.size / 3)
         GLES20.glUniform1i(uLightCount, nl)
@@ -416,16 +456,27 @@ class SceneRenderer(
         // Modèles 3D importés
         for (mi in s.models) {
             val g = gpu(mi.key) ?: continue
-            bindVbo(g.vbo); bound = g.vbo
             Matrix.multiplyMM(mvp, 0, vp, 0, mi.model, 0)
             GLES20.glUniformMatrix4fv(uMVP, 1, false, mvp, 0)
             GLES20.glUniformMatrix4fv(uModel, 1, false, mi.model, 0)
             GLES20.glUniform1f(uHighlight, if (mi.highlight) 1f else 0f)
             GLES20.glUniform3f(uNormalScale, 1f / (mi.w * mi.w), 1f / (mi.h * mi.h), 1f / (mi.d * mi.d))
-            for (k in g.colors.indices) {
-                setColor(g.colors[k], 1f)
-                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, g.first[k], g.count[k])
+            if (g.colors.isNotEmpty()) {
+                bindVbo(g.vbo)
+                for (k in g.colors.indices) {
+                    setColor(g.colors[k], 1f)
+                    GLES20.glDrawArrays(GLES20.GL_TRIANGLES, g.first[k], g.count[k])
+                }
             }
+            if (g.cfirst.isNotEmpty()) {
+                bindVboColored(g.cvbo)
+                GLES20.glUniform1f(uVCol, 1f)
+                setColor(0xFFFFFFFF.toInt(), 1f)
+                for (k in g.cfirst.indices) GLES20.glDrawArrays(GLES20.GL_TRIANGLES, g.cfirst[k], g.ccount[k])
+                GLES20.glUniform1f(uVCol, 0f)
+                if (aColor >= 0) GLES20.glDisableVertexAttribArray(aColor)
+            }
+            bound = -1
         }
         GLES20.glUniform3f(uNormalScale, 1f, 1f, 1f)
         bound = -1
@@ -466,13 +517,21 @@ class SceneRenderer(
             }
             for (mi in s.models) {
                 val g = gpu(mi.key) ?: continue
-                bindVbo(g.vbo)
                 Matrix.multiplyMM(tmp, 0, shadowM, 0, mi.model, 0)
                 Matrix.multiplyMM(mvp, 0, vp, 0, tmp, 0)
                 GLES20.glUniformMatrix4fv(uMVP, 1, false, mvp, 0)
                 GLES20.glUniformMatrix4fv(uModel, 1, false, tmp, 0)
-                for (k in g.colors.indices) GLES20.glDrawArrays(GLES20.GL_TRIANGLES, g.first[k], g.count[k])
+                if (g.colors.isNotEmpty()) {
+                    bindVbo(g.vbo)
+                    for (k in g.colors.indices) GLES20.glDrawArrays(GLES20.GL_TRIANGLES, g.first[k], g.count[k])
+                }
+                if (g.cfirst.isNotEmpty()) {
+                    bindVboColored(g.cvbo)
+                    for (k in g.cfirst.indices) GLES20.glDrawArrays(GLES20.GL_TRIANGLES, g.cfirst[k], g.ccount[k])
+                    if (aColor >= 0) GLES20.glDisableVertexAttribArray(aColor)
+                }
             }
+            bound = -1
             GLES20.glUniform1f(uShadow, 0f)
             if (hasStencil) GLES20.glDisable(GLES20.GL_STENCIL_TEST)
             GLES20.glDisable(GLES20.GL_POLYGON_OFFSET_FILL)

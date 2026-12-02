@@ -89,7 +89,7 @@ class Mask(val w: Int, val h: Int, val data: BooleanArray) {
             return th
         }
 
-        private fun dilate(a: BooleanArray, w: Int, h: Int, r: Int): BooleanArray {
+        internal fun dilate(a: BooleanArray, w: Int, h: Int, r: Int): BooleanArray {
             // séparable : horizontal puis vertical
             val t = BooleanArray(w * h)
             for (y in 0 until h) {
@@ -108,13 +108,13 @@ class Mask(val w: Int, val h: Int, val data: BooleanArray) {
             return o
         }
 
-        private fun erode(a: BooleanArray, w: Int, h: Int, r: Int): BooleanArray {
+        internal fun erode(a: BooleanArray, w: Int, h: Int, r: Int): BooleanArray {
             val inv = BooleanArray(w * h) { !a[it] }
             val d = dilate(inv, w, h, r)
             return BooleanArray(w * h) { !d[it] }
         }
 
-        private fun largest(a: BooleanArray, w: Int, h: Int): BooleanArray? {
+        internal fun largest(a: BooleanArray, w: Int, h: Int): BooleanArray? {
             val label = IntArray(w * h) { -1 }
             var best = -1
             var bestSize = 0

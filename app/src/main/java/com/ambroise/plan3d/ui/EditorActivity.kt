@@ -56,6 +56,7 @@ class EditorActivity : Activity() {
         private const val REQ_BROWSER = 26
         private const val REQ_PLAN_FURN = 27
         private const val REQ_POOL = 28
+        private const val REQ_ROOM_INSPI = 29
     }
 
     private lateinit var store: ProjectStore
@@ -1043,6 +1044,17 @@ class EditorActivity : Activity() {
         openPoolStudio(z)
     }
 
+    private fun openRoomInspiration(r: RoomDetector.Face, source: String? = null) {
+        handler.removeCallbacks(saveTask)
+        store.save(state.project)
+        val i = Intent(this, com.ambroise.plan3d.inspi.RoomInspirationActivity::class.java)
+            .putExtra(com.ambroise.plan3d.inspi.RoomInspirationActivity.EXTRA_PROJECT, state.project.id)
+            .putExtra(com.ambroise.plan3d.inspi.RoomInspirationActivity.EXTRA_ROOM, r.key)
+        if (source != null) i.putExtra(com.ambroise.plan3d.inspi.RoomInspirationActivity.EXTRA_SOURCE, source)
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, REQ_ROOM_INSPI)
+    }
+
     private fun openPoolStudio(z: com.ambroise.plan3d.model.Zone) {
         handler.removeCallbacks(saveTask)
         store.save(state.project)
@@ -1463,6 +1475,15 @@ class EditorActivity : Activity() {
             addButtons(*row.toTypedArray())
             i += 3
         }
+        add(Ui.section(this, "✨  Inspiration"))
+        val st = state.project.styleOf(r)
+        if (st != null) add(Ui.text(this, "Style de la pièce : ${st.label.ifBlank { "personnalisé" }}", 14.5f, Palette.TEXT, true), 0)
+        add(Ui.text(this, "Applique une inspiration à cette pièce : couleurs des murs et du sol, meubles assortis, modèles 3D faits d'après des photos trouvées sur internet.", 13f, Palette.TEXT_SOFT), 0)
+        addButtons(Ui.button(this, "✨  Inspirer cette pièce", Ui.Style.PRIMARY) { openRoomInspiration(r) })
+        if (st != null) addButtons(Ui.button(this, "Retirer le style de la pièce") {
+            edit { state.project.setStyle(r, state.project.activeLevel, null) }
+            rebuildPanel()
+        })
         add(Ui.section(this, "Mesures"))
         add(Ui.text(this, "Surface : ${Geo.area(r.area)}\nPérimètre : ${Geo.length(r.perimeter)}\nVolume : ${String.format(Locale.FRANCE, "%.1f m³", r.area * state.project.wallHeight)}", 15f), 0)
     }
@@ -1563,7 +1584,7 @@ class EditorActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_POOL) {
+        if (requestCode == REQ_POOL || requestCode == REQ_ROOM_INSPI) {
             if (resultCode == RESULT_OK) store.load(state.project.id)?.let { fresh ->
                 state.checkpoint()
                 val sel = state.selection

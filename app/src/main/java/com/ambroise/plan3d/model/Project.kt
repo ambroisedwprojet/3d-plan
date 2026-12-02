@@ -106,6 +106,8 @@ class Project(var id: String, var name: String) {
     val palette = ArrayList<Int>()
     val roomNames = HashMap<String, String>()
     val zones = ArrayList<Zone>()
+    /** Habillage propre à certaines pièces (tous niveaux). */
+    val roomStyles = ArrayList<RoomStyle>()
     val prices = HashMap<String, Float>()
     /** "interieur" ou "exterieur". */
     var kind = "interieur"
@@ -202,6 +204,33 @@ class Project(var id: String, var name: String) {
 
     fun roomName(face: RoomDetector.Face): String = roomNames[face.key] ?: "Pièce"
 
+    /** Style propre à une pièce du niveau [li], s'il y en a un. */
+    fun styleOf(face: RoomDetector.Face, li: Int = activeLevel): RoomStyle? =
+        roomStyles.firstOrNull { it.level == li && it.key == face.key }
+            ?: roomStyles.firstOrNull { it.level == li && Geo.pointInPolygon(Vec2(it.ax, it.ay), face.points) && roomsOf(li).none { f -> f.key == it.key } }
+
+    /** Remplace (ou retire, si [st] est nul) le style d'une pièce. */
+    fun setStyle(face: RoomDetector.Face, li: Int, st: RoomStyle?) {
+        styleOf(face, li)?.let { roomStyles.remove(it) }
+        if (st != null) {
+            val c = face.centroid
+            val anchor = if (Geo.pointInPolygon(c, face.points)) c else face.points.first()
+            st.key = face.key; st.level = li; st.ax = anchor.x; st.ay = anchor.y
+            roomStyles.add(st)
+        }
+        revision++
+    }
+
+    /** Sol d'une pièce : celui de son style, sinon celui du projet. */
+    fun floorFinish(st: RoomStyle?): Finish =
+        if (st != null && st.hasFloor) Finish(st.floorColor ?: floorColor, st.floorTexture, if (st.floorTexture != null) st.floorTexScale else floorTexScale)
+        else Finish(floorColor, floorTexture, floorTexScale)
+
+    /** Murs (côté pièce) : ceux de son style, sinon ceux du projet. */
+    fun wallFinish(st: RoomStyle?): Finish =
+        if (st != null && st.hasWalls) Finish(st.wallColor ?: wallColor, st.wallTexture, if (st.wallTexture != null) st.wallTexScale else wallTexScale)
+        else Finish(wallColor, wallTexture, wallTexScale)
+
     fun bounds(): Bounds? {
         val pts = ArrayList<Vec2>()
         for (w in walls) { pts.add(w.a); pts.add(w.b) }
@@ -223,6 +252,7 @@ class Project(var id: String, var name: String) {
         palette.clear(); palette.addAll(o.palette)
         roomNames.clear(); roomNames.putAll(o.roomNames)
         zones.clear(); zones.addAll(o.zones)
+        roomStyles.clear(); roomStyles.addAll(o.roomStyles)
         levels.clear(); levels.addAll(o.levels)
         activeLevel = o.activeLevel
         prices.clear(); prices.putAll(o.prices)

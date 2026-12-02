@@ -63,6 +63,7 @@ class InspirationActivity : Activity() {
         private const val REQ_GALLERY = 41
         private const val REQ_PHOTO = 42
         private const val REQ_PERM_CAMERA = 43
+        private const val REQ_ROOM = 44
     }
 
     private lateinit var store: ProjectStore
@@ -306,7 +307,8 @@ class InspirationActivity : Activity() {
             add(Ui.text(this, "Touche une image pour prendre une couleur à la pipette.", 12.5f, Palette.TEXT_SOFT), 8)
 
             add(Ui.section(this, "Mon projet"))
-            addButtons(Ui.button(this, "✨  Appliquer cette ambiance", Ui.Style.PRIMARY) { confirmApplyPalette(cols) })
+            addButtons(Ui.button(this, "🏠  Appliquer à une pièce…", Ui.Style.PRIMARY) { pickRoom() })
+            addButtons(Ui.button(this, "✨  Appliquer à toute la maison") { confirmApplyPalette(cols) })
             if (items.isNotEmpty()) {
                 addButtons(Ui.button(this, "➕  Ajouter les meubles repérés au plan") { addMissingFurniture(items) })
             }
@@ -485,6 +487,12 @@ class InspirationActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_ROOM) {
+            // l'écran de la pièce a enregistré le projet : on repart de cette version
+            store.load(project.id)?.let { project = it }
+            refresh()
+            return
+        }
         if (resultCode != RESULT_OK) return
         when (requestCode) {
             REQ_GALLERY -> {
@@ -706,6 +714,27 @@ class InspirationActivity : Activity() {
         project.revision++
         store.save(project)
         Ui.toast(this, if (added == 0) "Ces meubles sont déjà dans ton plan" else "$added meuble(s) ajouté(s) au plan")
+    }
+
+    /** Choix de la pièce qui reçoit l'inspiration (pièces du niveau affiché). */
+    private fun pickRoom() {
+        val rooms = project.rooms()
+        if (rooms.isEmpty()) {
+            Ui.toast(this, "Dessine ou scanne d'abord une pièce")
+            return
+        }
+        val labels = rooms.map { r -> "${project.roomName(r)} · ${Geo.area(r.area)}" + (project.styleOf(r)?.let { " · ✨ ${it.label}" } ?: "") }
+        Ui.dialog(this).setTitle("Quelle pièce ?").setItems(labels.toTypedArray()) { _, i ->
+            store.save(project)
+            @Suppress("DEPRECATION")
+            startActivityForResult(
+                Intent(this, RoomInspirationActivity::class.java)
+                    .putExtra(RoomInspirationActivity.EXTRA_PROJECT, project.id)
+                    .putExtra(RoomInspirationActivity.EXTRA_ROOM, rooms[i].key)
+                    .putExtra(RoomInspirationActivity.EXTRA_SOURCE, "all"),
+                REQ_ROOM
+            )
+        }.show()
     }
 
     private fun confirmApplyPalette(cols: IntArray) {

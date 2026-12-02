@@ -47,6 +47,19 @@ object ProjectJson {
             })
         }
         o.put("zones", zs)
+        if (p.roomStyles.isNotEmpty()) {
+            val rs = JSONArray()
+            for (st in p.roomStyles) rs.put(JSONObject().apply {
+                put("key", st.key); put("lvl", st.level); put("ax", st.ax.toDouble()); put("ay", st.ay.toDouble())
+                put("label", st.label)
+                if (st.source != null) put("src", st.source)
+                st.wallColor?.let { put("wc", it) }
+                if (st.wallTexture != null) { put("wt", st.wallTexture); put("wts", st.wallTexScale.toDouble()) }
+                st.floorColor?.let { put("fc", it) }
+                if (st.floorTexture != null) { put("ft", st.floorTexture); put("fts", st.floorTexScale.toDouble()) }
+            })
+            o.put("roomStyles", rs)
+        }
         o.put("kind", p.kind)
         o.put("north", p.north.toDouble())
         o.put("lat", p.latitude.toDouble())
@@ -156,6 +169,19 @@ object ProjectJson {
         p.modified = o.optLong("modified", p.created)
         var maxId = 0L
         p.kind = o.optString("kind", "interieur")
+        o.optJSONArray("roomStyles")?.let { rs ->
+            for (k in 0 until rs.length()) {
+                val r = rs.getJSONObject(k)
+                p.roomStyles.add(RoomStyle(
+                    r.optString("key", ""), r.optInt("lvl", 0), r.optDouble("ax", 0.0).toFloat(), r.optDouble("ay", 0.0).toFloat(),
+                    r.optString("label", ""), if (r.has("src")) r.optString("src") else null,
+                    if (r.has("wc")) r.optInt("wc") else null,
+                    if (r.has("wt")) r.optString("wt") else null, r.optDouble("wts", 0.5).toFloat(),
+                    if (r.has("fc")) r.optInt("fc") else null,
+                    if (r.has("ft")) r.optString("ft") else null, r.optDouble("fts", 0.6).toFloat()
+                ))
+            }
+        }
         p.north = o.optDouble("north", 0.0).toFloat()
         p.latitude = o.optDouble("lat", 46.5).toFloat()
         p.longitude = o.optDouble("lon", 2.5).toFloat()

@@ -19,9 +19,12 @@ class FloatList(cap: Int = 1024) {
     fun toArray(): FloatArray = data.copyOf(size)
 }
 
-/** Groupe de triangles d'une même couleur : 6 floats par sommet (position, normale). */
-class MeshBatch3(val color: Int, val data: FloatArray) {
-    val vertexCount get() = data.size / 6
+/**
+ * Groupe de triangles d'une même couleur : 6 floats par sommet (position, normale),
+ * ou 9 avec une couleur par sommet (position, normale, rouge, vert, bleu entre 0 et 1) — modèles faits d'après une photo.
+ */
+class MeshBatch3(val color: Int, val data: FloatArray, val stride: Int = 6) {
+    val vertexCount get() = data.size / stride
 }
 
 /**
@@ -33,15 +36,17 @@ class MeshData(val size: FloatArray, val batches: List<MeshBatch3>, val hull: Fl
     val triangles: Int get() = batches.sumOf { it.vertexCount } / 3
 
     fun save(f: File) {
+        val v2 = batches.any { it.stride != 6 }
         DataOutputStream(f.outputStream().buffered(1 shl 16)).use { o ->
             o.writeInt(MAGIC)
-            o.writeInt(1)
+            o.writeInt(if (v2) 2 else 1)
             for (v in size) o.writeFloat(v)
             o.writeInt(hull.size)
             for (v in hull) o.writeFloat(v)
             o.writeInt(batches.size)
             for (b in batches) {
                 o.writeInt(b.color)
+                if (v2) o.writeInt(b.stride)
                 o.writeInt(b.data.size)
                 for (v in b.data) o.writeFloat(v)
             }
@@ -54,7 +59,7 @@ class MeshData(val size: FloatArray, val batches: List<MeshBatch3>, val hull: Fl
         fun load(f: File): MeshData? = try {
             DataInputStream(f.inputStream().buffered(1 shl 16)).use { i ->
                 if (i.readInt() != MAGIC) return null
-                i.readInt()
+                val version = i.readInt()
                 val size = FloatArray(3) { i.readFloat() }
                 val hn = i.readInt()
                 val hull = FloatArray(hn) { i.readFloat() }
@@ -62,10 +67,11 @@ class MeshData(val size: FloatArray, val batches: List<MeshBatch3>, val hull: Fl
                 val batches = ArrayList<MeshBatch3>(bn)
                 repeat(bn) {
                     val c = i.readInt()
+                    val stride = if (version >= 2) i.readInt() else 6
                     val n = i.readInt()
                     val d = FloatArray(n)
                     for (k in 0 until n) d[k] = i.readFloat()
-                    batches.add(MeshBatch3(c, d))
+                    batches.add(MeshBatch3(c, d, stride))
                 }
                 MeshData(size, batches, hull)
             }

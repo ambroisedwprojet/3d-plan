@@ -148,6 +148,7 @@ object CahierExporter {
         if (li == 0) t.zones.addAll(p.zones)
         t.wallHeight = p.levelHeight(li)
         t.wallColor = p.wallColor; t.floorColor = p.floorColor; t.kind = p.kind
+        t.roomStyles.addAll(p.roomStyles.filter { it.level == li }.map { it.copy().also { c -> c.level = 0 } })
         return t
     }
 
@@ -203,6 +204,14 @@ object CahierExporter {
                 wr.text("Peinture des murs (${ColorTools.name(p.wallColor)}, ${ColorTools.hex(p.wallColor)}) : ${f1(wallTotal)} m² en 2 couches, environ ${f1(ColorTools.paintLiters(wallTotal))} L" +
                     (if (p.wallTexture != null) " · revêtement : ${TextureLib.label(p.wallTexture)}" else "") + ".")
                 wr.text("Sol : ${if (p.floorTexture != null) TextureLib.label(p.floorTexture) else ColorTools.name(p.floorColor)} · ${Geo.area(totalArea)} + 10 % de chutes = ${Geo.area(totalArea * 1.1f)}.")
+                val styled = rooms.mapNotNull { (li, r) -> p.styleOf(r, li)?.let { st -> Triple(li, r, st) } }
+                for ((li, r, st) in styled) {
+                    val name = p.roomNamesOf(li)[r.key] ?: "Pièce"
+                    val parts = ArrayList<String>()
+                    if (st.hasWalls) parts.add("murs ${p.wallFinish(st).let { f -> f.texture?.let { TextureLib.label(it) } ?: "${ColorTools.name(f.color)} (${ColorTools.hex(f.color)})" }}")
+                    if (st.hasFloor) parts.add("sol ${p.floorFinish(st).let { f -> f.texture?.let { TextureLib.label(it) } ?: ColorTools.name(f.color) }}")
+                    wr.text("$name — style ${st.label.ifBlank { "personnalisé" }}" + if (parts.isNotEmpty()) " : " + parts.joinToString(", ") + "." else ".")
+                }
                 wr.text("Surfaces des murs estimées : périmètre × hauteur, portes et fenêtres déduites forfaitairement (12 %).", wr.soft)
             }
 

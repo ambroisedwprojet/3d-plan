@@ -320,7 +320,8 @@ class PlanPainter(private val dp: Float) {
                 if (i == 0) path.moveTo(t.sx(q.x), t.sy(q.y)) else path.lineTo(t.sx(q.x), t.sy(q.y))
             }
             path.close()
-            fill.color = floorTint
+            val st = p.styleOf(face)
+            fill.color = if (st != null && st.hasFloor) Palette.mix(p.floorFinish(st).color, Palette.PLAN_BG, 0.6f) else floorTint
             c.drawPath(path, fill)
             val sel = o.selection
             if (sel is Selection.Room && sel.key == face.key) {
@@ -334,7 +335,7 @@ class PlanPainter(private val dp: Float) {
             c.drawText(p.roomName(face), t.sx(cen.x), t.sy(cen.y), text)
             text.isFakeBoldText = false
             text.textSize = 12f * dp
-            c.drawText(Geo.area(face.area), t.sx(cen.x), t.sy(cen.y) + 16f * dp, text)
+            c.drawText(Geo.area(face.area) + if (st != null && st.label.isNotBlank()) "  ·  ✨ ${st.label}" else "", t.sx(cen.x), t.sy(cen.y) + 16f * dp, text)
         }
     }
 
