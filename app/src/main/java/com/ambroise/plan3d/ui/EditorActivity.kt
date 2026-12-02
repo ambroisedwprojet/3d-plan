@@ -89,6 +89,8 @@ class EditorActivity : Activity() {
     // Catalogue
     private var catalogFilter = "Salon"
     private var catalogQuery = ""
+    /** Position du ruban de catégories du catalogue (gardée quand le panneau se reconstruit). */
+    private var catalogScrollX = 0
     private var maxWidth = 0f
     private var styleId: String? = null
     private var catalogList: LinearLayout? = null
@@ -319,6 +321,9 @@ class EditorActivity : Activity() {
         val shot = Ui.button(this, "📸  Capture", Ui.Style.CHIP) { capture3D() }
         shot.textSize = 13.5f
         ctrl.addView(shot, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
+        val acou = Ui.button(this, "🔊  Acoustique", Ui.Style.CHIP) { pickRoom { openRoomTool(it, AcousticsActivity::class.java, REQ_ACOUSTICS) } }
+        acou.textSize = 13.5f
+        ctrl.addView(acou, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
         val cine = Ui.button(this, "🎬  Cinéma", Ui.Style.CHIP_ON) { openCinema() }
         cine.textSize = 13.5f
         ctrl.addView(cine, Ui.lp(-1, dp(40)))
@@ -464,6 +469,14 @@ class EditorActivity : Activity() {
         )
         addButtons(Ui.button(this, "🛋️  Scanner des meubles") { startScan(ScanActivity.MODE_ROOM, furnitureOnly = true) })
 
+        if (state.project.rooms().isNotEmpty()) {
+            add(Ui.section(this, "🔊  Son et home cinéma"))
+            addButtons(
+                Ui.button(this, "🔊  Tester l'acoustique") { pickRoom { openRoomTool(it, AcousticsActivity::class.java, REQ_ACOUSTICS) } },
+                Ui.button(this, "🎬  Home cinéma") { pickRoom { openRoomTool(it, HomeCinemaActivity::class.java, REQ_HOMECINEMA) } }
+            )
+        }
+
         if (state.tool == Tool.WALL) {
             add(Ui.section(this, "Type de mur à tracer"))
             val kinds = listOf("mur" to "🧱 Mur", "cloture" to "🚧 Clôture", "muret" to "🪨 Muret", "haie" to "🌲 Haie", "soutenement" to "⛰️ Soutènement", "garde_corps" to "🛡️ Garde-corps")
@@ -590,16 +603,35 @@ class EditorActivity : Activity() {
         val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }
         val filters = listOf("*fav" to "★ Favoris", "*recent" to "🕘 Récents", "*lib" to "📦 Mes meubles") +
             FurnitureCatalog.categories.map { it to it }
+        var selectedChip: Button? = null
         for ((key, label) in filters) {
-            val b = Ui.button(this, label, if (catalogFilter == key && catalogQuery.isBlank()) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+            val on = catalogFilter == key && catalogQuery.isBlank()
+            val b = Ui.button(this, label, if (on) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
                 catalogFilter = key
                 catalogQuery = ""
                 rebuildPanel()
             }
+            if (on) selectedChip = b
             b.textSize = 13f
             chips.addView(b, Ui.lp(-2, dp(40)).apply { rightMargin = dp(6) })
         }
+        // le ruban garde sa position et la catégorie choisie reste visible (au lieu de revenir à Favoris / Récents)
+        hs.setOnScrollChangeListener { _, x, _, _, _ -> catalogScrollX = x }
+        hs.post {
+            val sel = selectedChip
+            var x = catalogScrollX
+            if (sel != null && (sel.left < x || sel.right > x + hs.width)) x = (sel.left - dp(40)).coerceAtLeast(0)
+            hs.scrollTo(x, 0)
+        }
         add(hs, 8)
+        if (catalogQuery.isBlank() && (catalogFilter == "Acoustique" || catalogFilter == "Home cinéma")) {
+            add(Ui.text(this, if (catalogFilter == "Acoustique") "Pour savoir quoi poser et où, teste l'acoustique d'une pièce : l'appli calcule, propose et te fait écouter."
+                else "Le configurateur place tout seul l'écran, les enceintes, les fauteuils et le traitement, avec la liste d'achats.", 12.5f, Palette.TEXT_SOFT), 6)
+            addButtons(
+                Ui.button(this, "🔊  Tester l'acoustique") { pickRoom { openRoomTool(it, AcousticsActivity::class.java, REQ_ACOUSTICS) } },
+                Ui.button(this, "🎬  Home cinéma", Ui.Style.PRIMARY) { pickRoom { openRoomTool(it, HomeCinemaActivity::class.java, REQ_HOMECINEMA) } }
+            )
+        }
 
         lateinit var widthBtn: Button
         widthBtn = Ui.button(this, if (maxWidth > 0f) "↔ ≤ ${Ui.fmt(maxWidth * 100f)} cm" else "↔ Toutes largeurs", if (maxWidth > 0f) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
@@ -1096,6 +1128,20 @@ class EditorActivity : Activity() {
         store.save(state.project)
         @Suppress("DEPRECATION")
         startActivityForResult(Intent(this, CinemaActivity::class.java).putExtra(CinemaActivity.EXTRA_PROJECT, state.project.id), REQ_CINEMA)
+    }
+
+    /** Choisit la pièce : celle sélectionnée, la seule du niveau, ou dans une liste. */
+    private fun pickRoom(onPick: (RoomDetector.Face) -> Unit) {
+        state.selectedRoom()?.let { onPick(it); return }
+        val rooms = state.project.rooms().sortedByDescending { it.area }
+        when (rooms.size) {
+            0 -> Ui.toast(this, "Dessine d'abord une pièce fermée (outil Pièce ou Murs), ou scanne-la.")
+            1 -> onPick(rooms[0])
+            else -> Ui.dialog(this).setTitle("Quelle pièce ?")
+                .setItems(rooms.map { "${state.project.roomName(it)} · ${Geo.area(it.area)}" }.toTypedArray()) { _, i -> onPick(rooms[i]) }
+                .setNegativeButton("Annuler", null)
+                .show()
+        }
     }
 
     private fun openRoomTool(r: RoomDetector.Face, cls: Class<*>, req: Int) {
