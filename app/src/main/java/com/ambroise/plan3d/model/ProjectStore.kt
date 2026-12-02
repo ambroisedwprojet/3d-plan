@@ -61,6 +61,17 @@ object ProjectJson {
             })
             o.put("roomStyles", rs)
         }
+        if (p.acoustics.isNotEmpty()) {
+            val ac = JSONArray()
+            for (a in p.acoustics) ac.put(JSONObject().apply {
+                put("key", a.key); put("lvl", a.level); put("ax", a.ax.toDouble()); put("ay", a.ay.toDouble())
+                put("usage", a.usage); put("floor", a.floor); put("walls", a.walls); put("ceiling", a.ceiling)
+                put("clutter", a.clutter); put("part", a.partitions); put("calib", a.calib.toDouble())
+                put("meas", JSONArray().apply { for (v in a.measured) put(v.toDouble()) })
+            })
+            o.put("acoustics", ac)
+        }
+        if (p.cinemas.isNotEmpty()) o.put("cinemas", JSONArray().apply { for (c in p.cinemas) put(c.toJson()) })
         o.put("kind", p.kind)
         o.put("north", p.north.toDouble())
         o.put("lat", p.latitude.toDouble())
@@ -186,6 +197,19 @@ object ProjectJson {
                 ))
             }
         }
+        o.optJSONArray("acoustics")?.let { ac ->
+            for (k in 0 until ac.length()) {
+                val a = ac.getJSONObject(k)
+                val meas = FloatArray(3)
+                a.optJSONArray("meas")?.let { m -> for (q in 0 until minOf(3, m.length())) meas[q] = m.optDouble(q, 0.0).toFloat() }
+                p.acoustics.add(RoomAcoustic(
+                    a.optString("key", ""), a.optInt("lvl", 0), a.optDouble("ax", 0.0).toFloat(), a.optDouble("ay", 0.0).toFloat(),
+                    a.optString("usage", "auto"), a.optString("floor", "auto"), a.optString("walls", "auto"), a.optString("ceiling", "auto"),
+                    a.optInt("clutter", 1), a.optString("part", "auto"), a.optDouble("calib", 1.0).toFloat(), meas
+                ))
+            }
+        }
+        o.optJSONArray("cinemas")?.let { cs -> for (k in 0 until cs.length()) p.cinemas.add(CinemaSetup.fromJson(cs.getJSONObject(k))) }
         p.north = o.optDouble("north", 0.0).toFloat()
         p.latitude = o.optDouble("lat", 46.5).toFloat()
         p.longitude = o.optDouble("lon", 2.5).toFloat()

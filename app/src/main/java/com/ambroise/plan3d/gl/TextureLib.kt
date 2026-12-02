@@ -324,6 +324,7 @@ object TextureLib {
         "metal" -> brushed()
         "herbe" -> grass()
         "eau" -> water()
+        "film" -> film()
         "terre" -> soil()
         else -> null
     }
@@ -753,6 +754,41 @@ object TextureLib {
             val b = sin(2f * PI.toFloat() * (v * 3f + 1.2f * n2.at(u, v)))
             val caustic = (1f - abs(a * b)).let { it * it * it * it * it * it }
             lerpC(deep, light, (caustic * 0.55f + 0.1f * n1.at(v, u)).coerceIn(0f, 1f))
+        }
+    }
+
+    /** Image de film (coucher de soleil sur la mer et les montagnes) pour l'écran allumé en mode séance. */
+    private fun film(): IntArray {
+        val hills = Fbm(301, 2, 6, 4)
+        val far = Fbm(302, 2, 4, 3)
+        val waves = Fbm(303, 3, 40, 3)
+        val skyTop = c(0xFF1B2A55); val skyMid = c(0xFFB0507A); val skyLow = c(0xFFF6A35A)
+        return fill { x, y ->
+            val u = x / SIZE.toFloat()
+            val v = y / SIZE.toFloat()
+            val horizon = 0.34f
+            val sunX = 0.68f; val sunY = 0.27f
+            val ds = kotlin.math.sqrt((u - sunX) * (u - sunX) * 3.2f + (v - sunY) * (v - sunY))
+            val ridgeFar = 0.255f + 0.05f * far.at(u * 1.3f, 0.2f)
+            val ridge = 0.29f + 0.07f * hills.at(u * 1.1f, 0.7f) - 0.04f * kotlin.math.exp(-(u - 0.2f) * (u - 0.2f) * 30f)
+            when {
+                v < horizon -> {
+                    var col = if (v < 0.2f) lerpC(skyTop, skyMid, v / 0.2f) else lerpC(skyMid, skyLow, ((v - 0.2f) / (horizon - 0.2f)).coerceIn(0f, 1f))
+                    if (ds < 0.045f) col = c(0xFFFFE9B0)
+                    else if (ds < 0.16f) col = lerpC(col, c(0xFFFFD080), (1f - (ds - 0.045f) / 0.115f) * 0.6f)
+                    if (v > ridgeFar) col = lerpC(col, c(0xFF5A3D5C), 0.75f)
+                    if (v > ridge) col = lerpC(c(0xFF2A1E33), c(0xFF3A2A44), far.at(u * 4f, v * 4f))
+                    col
+                }
+                else -> {
+                    val depth = (v - horizon) / (1f - horizon)
+                    val w = waves.at(u * 2f, depth * 6f)
+                    var col = lerpC(c(0xFF6A4A78), c(0xFF142338), kotlin.math.sqrt(depth).coerceIn(0f, 1f))
+                    val streak = kotlin.math.exp(-(u - sunX) * (u - sunX) / (0.002f + depth * 0.02f)) * (0.55f + 0.45f * w)
+                    col = lerpC(col, c(0xFFFFC27A), (streak * (1f - depth * 0.8f)).coerceIn(0f, 1f))
+                    lerpC(col, c(0xFF0C1626), (w - 0.5f).coerceIn(0f, 0.5f) * 0.4f)
+                }
+            }
         }
     }
 

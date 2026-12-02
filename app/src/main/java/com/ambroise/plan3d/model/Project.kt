@@ -110,6 +110,10 @@ class Project(var id: String, var name: String) {
     val zones = ArrayList<Zone>()
     /** Habillage propre à certaines pièces (tous niveaux). */
     val roomStyles = ArrayList<RoomStyle>()
+    /** Réglages acoustiques par pièce (tous niveaux). */
+    val acoustics = ArrayList<RoomAcoustic>()
+    /** Configurations de home cinéma par pièce (tous niveaux). */
+    val cinemas = ArrayList<CinemaSetup>()
     val prices = HashMap<String, Float>()
     /** "interieur" ou "exterieur". */
     var kind = "interieur"
@@ -225,6 +229,37 @@ class Project(var id: String, var name: String) {
         revision++
     }
 
+    private fun anchored(key: String, li: Int, ax: Float, ay: Float, face: RoomDetector.Face, level: Int): Boolean =
+        li == level && (key == face.key || (Geo.pointInPolygon(Vec2(ax, ay), face.points) && roomsOf(level).none { f -> f.key == key }))
+
+    fun acousticOf(face: RoomDetector.Face, li: Int = activeLevel): RoomAcoustic? =
+        acoustics.firstOrNull { it.level == li && it.key == face.key } ?: acoustics.firstOrNull { anchored(it.key, it.level, it.ax, it.ay, face, li) }
+
+    fun setAcoustic(face: RoomDetector.Face, li: Int, a: RoomAcoustic?) {
+        acousticOf(face, li)?.let { acoustics.remove(it) }
+        if (a != null) {
+            val c = face.centroid
+            val anchor = if (Geo.pointInPolygon(c, face.points)) c else face.points.first()
+            a.key = face.key; a.level = li; a.ax = anchor.x; a.ay = anchor.y
+            acoustics.add(a)
+        }
+        revision++
+    }
+
+    fun cinemaOf(face: RoomDetector.Face, li: Int = activeLevel): CinemaSetup? =
+        cinemas.firstOrNull { it.level == li && it.key == face.key } ?: cinemas.firstOrNull { anchored(it.key, it.level, it.ax, it.ay, face, li) }
+
+    fun setCinema(face: RoomDetector.Face, li: Int, c: CinemaSetup?) {
+        cinemaOf(face, li)?.let { cinemas.remove(it) }
+        if (c != null) {
+            val ce = face.centroid
+            val anchor = if (Geo.pointInPolygon(ce, face.points)) ce else face.points.first()
+            c.key = face.key; c.level = li; c.ax = anchor.x; c.ay = anchor.y
+            cinemas.add(c)
+        }
+        revision++
+    }
+
     /** Sol d'une pièce : celui de son style, sinon celui du projet. */
     fun floorFinish(st: RoomStyle?): Finish =
         if (st != null && st.hasFloor) Finish(st.floorColor ?: floorColor, st.floorTexture, if (st.floorTexture != null) st.floorTexScale else floorTexScale)
@@ -258,6 +293,8 @@ class Project(var id: String, var name: String) {
         zones.clear(); zones.addAll(o.zones)
         shutterClose = o.shutterClose
         roomStyles.clear(); roomStyles.addAll(o.roomStyles)
+        acoustics.clear(); acoustics.addAll(o.acoustics)
+        cinemas.clear(); cinemas.addAll(o.cinemas)
         levels.clear(); levels.addAll(o.levels)
         activeLevel = o.activeLevel
         prices.clear(); prices.putAll(o.prices)

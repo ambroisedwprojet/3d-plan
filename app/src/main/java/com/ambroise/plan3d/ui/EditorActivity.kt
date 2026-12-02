@@ -58,6 +58,8 @@ class EditorActivity : Activity() {
         private const val REQ_POOL = 28
         private const val REQ_ROOM_INSPI = 29
         private const val REQ_CINEMA = 30
+        private const val REQ_ACOUSTICS = 31
+        private const val REQ_HOMECINEMA = 32
     }
 
     private lateinit var store: ProjectStore
@@ -1096,6 +1098,13 @@ class EditorActivity : Activity() {
         startActivityForResult(Intent(this, CinemaActivity::class.java).putExtra(CinemaActivity.EXTRA_PROJECT, state.project.id), REQ_CINEMA)
     }
 
+    private fun openRoomTool(r: RoomDetector.Face, cls: Class<*>, req: Int) {
+        handler.removeCallbacks(saveTask)
+        store.save(state.project)
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(this, cls).putExtra(RoomToolActivity.EXTRA_PROJECT, state.project.id).putExtra(RoomToolActivity.EXTRA_ROOM, r.key), req)
+    }
+
     private fun openRoomInspiration(r: RoomDetector.Face, source: String? = null) {
         handler.removeCallbacks(saveTask)
         store.save(state.project)
@@ -1542,6 +1551,18 @@ class EditorActivity : Activity() {
             edit { state.project.setStyle(r, state.project.activeLevel, null) }
             rebuildPanel()
         })
+        add(Ui.section(this, "🔊  Son et cinéma"))
+        try {
+            val ar = com.ambroise.plan3d.model.Acoustics.room(state.project, r, state.project.activeLevel)
+            val res = com.ambroise.plan3d.model.Acoustics.analyze(state.project, ar,
+                com.ambroise.plan3d.model.Acoustics.settingsFor(state.project, r, state.project.activeLevel), state.project.furniture, withNeighbors = false)
+            add(Ui.text(this, "Acoustique : ${res.score}/100 (${res.verdict.lowercase(Locale.FRANCE)}) · le son traîne ${String.format(Locale.FRANCE, "%.2f", res.mid)} s", 14f, Palette.TEXT, true), 0)
+        } catch (e: Exception) {}
+        add(Ui.text(this, "Teste l'acoustique (et écoute-la au casque), ou transforme la pièce en home cinéma.", 13f, Palette.TEXT_SOFT), 0)
+        addButtons(
+            Ui.button(this, "🔊  Acoustique") { openRoomTool(r, AcousticsActivity::class.java, REQ_ACOUSTICS) },
+            Ui.button(this, "🎬  Home cinéma", Ui.Style.PRIMARY) { openRoomTool(r, HomeCinemaActivity::class.java, REQ_HOMECINEMA) }
+        )
         add(Ui.section(this, "Mesures"))
         add(Ui.text(this, "Surface : ${Geo.area(r.area)}\nPérimètre : ${Geo.length(r.perimeter)}\nVolume : ${String.format(Locale.FRANCE, "%.1f m³", r.area * state.project.wallHeight)}", 15f), 0)
     }
@@ -1642,7 +1663,7 @@ class EditorActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_POOL || requestCode == REQ_ROOM_INSPI || requestCode == REQ_CINEMA) {
+        if (requestCode == REQ_POOL || requestCode == REQ_ROOM_INSPI || requestCode == REQ_CINEMA || requestCode == REQ_ACOUSTICS || requestCode == REQ_HOMECINEMA) {
             if (resultCode == RESULT_OK) store.load(state.project.id)?.let { fresh ->
                 state.checkpoint()
                 val sel = state.selection

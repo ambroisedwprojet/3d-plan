@@ -273,6 +273,7 @@ class SceneRenderer(
                 col = base * acc;
                 if (uEmissive > 0.5) col = mix(base, vec3(1.0, 0.92, 0.72), 0.65) * 1.15;
             }
+            if (uFx > 2.5) col = base * (uCine > 0.5 ? 1.05 : 0.95);
             col = mix(col, vec3(0.12, 0.55, 0.62), uHighlight * 0.38);
             gl_FragColor = vec4(col, alpha);
         }
@@ -689,10 +690,12 @@ class SceneRenderer(
             GLES20.glUniformMatrix4fv(uModel, 1, false, bx.model, 0)
             GLES20.glUniform1f(uHighlight, if (bx.highlight) 1f else 0f)
             GLES20.glUniform1f(uEmissive, if (bx.emissive) 1f else 0f)
+            GLES20.glUniform1f(uFx, bx.fx.toFloat())
             setColor(bx.color, bx.alpha)
             drawShape(bx)
         }
         GLES20.glUniform1f(uEmissive, 0f)
+        GLES20.glUniform1f(uFx, 0f)
         setTexture(null, 1f, null, null)
 
         // Modèles 3D importés

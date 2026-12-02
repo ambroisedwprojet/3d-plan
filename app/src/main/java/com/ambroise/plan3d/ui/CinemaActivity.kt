@@ -55,6 +55,7 @@ class CinemaActivity : Activity(), SensorEventListener {
 
     companion object {
         const val EXTRA_PROJECT = "project"
+        const val EXTRA_SEANCE = "seance"
     }
 
     private lateinit var store: ProjectStore
@@ -105,6 +106,9 @@ class CinemaActivity : Activity(), SensorEventListener {
     private lateinit var sideText: LinearLayout
     private var playBtn: Button? = null
     private var labelTick = 0
+    private var seance = false
+    private var seanceSeat = 0
+    private var beforeSeance: Triple<Float, String?, String>? = null
 
     private fun dp(v: Int) = Ui.dp(this, v)
 
@@ -124,6 +128,7 @@ class CinemaActivity : Activity(), SensorEventListener {
         rebuildScene()
         fitFree()
         refreshControls()
+        if (intent.getBooleanExtra(EXTRA_SEANCE, false)) main.post { toggleSeance(true) }
     }
 
     override fun onResume() {
@@ -210,7 +215,62 @@ class CinemaActivity : Activity(), SensorEventListener {
     // ================================================================== scène
 
     private fun sceneOf(p: Project): SceneData =
-        SceneBuilder.build(p, false, true, -1L, false, -1L, true, SceneOptions(wallShadows = true))
+        SceneBuilder.build(p, false, true, -1L, false, -1L, true, SceneOptions(wallShadows = true, screenOn = seance))
+
+    // ================================================================== séance
+
+    private fun screenOf(): com.ambroise.plan3d.model.Furniture? =
+        project.furniture.firstOrNull { it.type == "ecran_projection" } ?: project.furniture.firstOrNull { it.type == "tv" }
+
+    private fun frontOf(f: com.ambroise.plan3d.model.Furniture) = com.ambroise.plan3d.model.Vec2(-kotlin.math.sin(f.rad()), kotlin.math.cos(f.rad()))
+
+    private fun seatsFacing(s: com.ambroise.plan3d.model.Furniture): List<com.ambroise.plan3d.model.Furniture> {
+        val front = frontOf(s)
+        val side = com.ambroise.plan3d.model.Vec2(front.y, -front.x)
+        return project.furniture.filter { it.type in setOf("fauteuil_cinema", "canape", "canape_angle", "fauteuil") }
+            .filter { (it.center - s.center).dot(front) > 1.0f }
+            .sortedWith(compareBy({ ((it.center - s.center).dot(front) / 1.2f).toInt() }, { kotlin.math.abs((it.center - s.center).dot(side)) }))
+    }
+
+    /** Séance : la nuit tombe, les lampes s'éteignent, l'écran s'allume, la caméra rejoint le fauteuil. */
+    private fun toggleSeance(on: Boolean) {
+        if (on && screenOf() == null) { Ui.toast(this, "Ajoute d'abord un écran ou une télé (bouton « 🎬 Home cinéma » d'une pièce)"); return }
+        seance = on
+        if (on) {
+            beforeSeance = Triple(hour, moment, lampMode)
+            hour = 22.5f; moment = "nuit"; lampMode = "on"; timelapse = false
+            rebuildScene()
+            startSeancePath()
+        } else {
+            beforeSeance?.let { hour = it.first; moment = it.second; lampMode = it.third }
+            rebuildScene()
+            selectPath("libre")
+        }
+        refreshControls()
+    }
+
+    private fun startSeancePath() {
+        val s = screenOf() ?: return
+        val seats = seatsFacing(s)
+        val y0 = project.level(project.activeLevel).elevation
+        val target = floatArrayOf(s.x, y0 + s.elevation + s.h / 2f, s.y)
+        val front = frontOf(s)
+        val seat = seats.getOrNull(seanceSeat % max(1, seats.size))
+        val seatPos = seat?.let { it.localToPlan(0f, -it.d * 0.1f) } ?: (s.center + front * 3f)
+        val seatEye = floatArrayOf(seatPos.x, y0 + (seat?.elevation ?: 0f) + 1.12f, seatPos.y)
+        val inRoom = { q: com.ambroise.plan3d.model.Vec2 -> project.rooms().any { com.ambroise.plan3d.model.Geo.pointInPolygon(q, it.points) } }
+        var back = seatPos + front * 2.0f
+        if (!inRoom(back)) back = seatPos + front * 0.7f
+        val startEye = floatArrayOf(back.x, y0 + min(2.0f, project.wallHeight - 0.3f), back.y)
+        path = "seance"
+        val pl = CameraPlan(3600f) { tt ->
+            val u = (tt / 6f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+            val eye = FloatArray(3) { startEye[it] + (seatEye[it] - startEye[it]) * u }
+            com.ambroise.plan3d.gl.Shot(eye, target, 58f, max(0f, 1f - tt / 2.5f))
+        }
+        plan = pl; t = 0f; playing = true
+        applyShot(pl, 0f)
+    }
 
     private fun rebuildScene() {
         base = sceneOf(project)
@@ -376,9 +436,17 @@ class CinemaActivity : Activity(), SensorEventListener {
             store.saveSnapshot(project)
             Ui.toast(this, "Version actuelle mémorisée : fais tes changements, puis compare avec ⇆")
         })
+        if (screenOf() != null) extra.add(0, chip("🍿 Séance", seance) { toggleSeance(!seance) })
         extra.add(chip("📸 Photo HD", false) { photoHd() })
         extra.add(chip("🎬 Vidéo MP4", false) { videoDialog() })
         add(scrollRow(*extra.toTypedArray()))
+        if (seance) {
+            val s = screenOf()
+            val seats = if (s != null) seatsFacing(s) else emptyList()
+            if (seats.size > 1) add(scrollRow(*seats.take(10).mapIndexed { i, _ ->
+                chip("💺 Place ${i + 1}", seanceSeat == i) { seanceSeat = i; startSeancePath(); refreshControls() }
+            }.toTypedArray()))
+        }
         if (hasShutters) {
             val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             val lab = Ui.text(this, "Volets : ${(project.shutterClose * 100).toInt()} % fermés", 13.5f, Color.WHITE)

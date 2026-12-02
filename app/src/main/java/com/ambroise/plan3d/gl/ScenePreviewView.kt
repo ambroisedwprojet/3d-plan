@@ -82,6 +82,10 @@ class ScenePreviewView(context: Context) : GLSurfaceView(context) {
                     val d = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
                     if (lastDist > 0f) cam.zoom(d / lastDist)
                     lastDist = d
+                } else if (cam.mode == Camera3D.Mode.WALK) {
+                    cam.wyaw += (e.x - lx) * 0.15f
+                    cam.wpitch = (cam.wpitch + (e.y - ly) * 0.15f).coerceIn(-60f, 60f)
+                    lx = e.x; ly = e.y
                 } else {
                     cam.orbitRotate(e.x - lx, e.y - ly)
                     lx = e.x; ly = e.y

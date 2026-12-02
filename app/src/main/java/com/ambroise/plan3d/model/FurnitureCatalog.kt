@@ -70,6 +70,8 @@ object FurnitureCatalog {
     private const val LUMIERE = "Éclairage"
     private const val DECO = "Déco et plantes"
     private const val EXT = "Extérieur"
+    private const val CINE = "Home cinéma"
+    private const val ACOU = "Acoustique"
 
     val types: List<FurnitureType> = listOf(
         // Salon
@@ -158,6 +160,26 @@ object FurnitureCatalog {
         FurnitureType("grande_plante", "Grande plante", "🌿", DECO, 0.8f, 0.8f, 1.9f, c(0xFFE8E2D6), GREEN),
         FurnitureType("cactus", "Cactus", "🌵", DECO, 0.3f, 0.3f, 0.9f, TERRACOTTA, c(0xFF5E8C5A)),
         FurnitureType("miroir_mural", "Grand miroir", "🪞", DECO, 0.8f, 0.04f, 1.6f, c(0xFFC9A54C), GLASS, 0.3f),
+        // Home cinéma
+        FurnitureType("ecran_projection", "Écran de projection", "🎞️", CINE, 2.82f, 0.06f, 1.62f, c(0xFF141414), c(0xFFF2F2F0), 0.6f, keywords = "toile projecteur cinéma"),
+        FurnitureType("videoprojecteur", "Vidéoprojecteur", "📽️", CINE, 0.45f, 0.42f, 0.4f, c(0xFF2A2C30), c(0xFF0E1420), 2.05f, keywords = "projecteur cinéma"),
+        FurnitureType("enceinte_colonne", "Enceinte colonne", "🔊", CINE, 0.22f, 0.3f, 1.05f, c(0xFF2B2522), c(0xFF1A1A1A), keywords = "haut-parleur hifi son"),
+        FurnitureType("enceinte_biblio", "Enceinte sur pied", "🔈", CINE, 0.22f, 0.28f, 1.0f, c(0xFF2B2522), c(0xFF1A1A1A), keywords = "haut-parleur hifi son bibliothèque"),
+        FurnitureType("enceinte_centrale", "Enceinte centrale", "🔊", CINE, 0.55f, 0.25f, 0.2f, c(0xFF2B2522), c(0xFF1A1A1A), 0.45f, keywords = "haut-parleur dialogues"),
+        FurnitureType("enceinte_murale", "Enceinte murale", "🔉", CINE, 0.2f, 0.14f, 0.3f, c(0xFF2B2522), c(0xFF1A1A1A), 1.45f, keywords = "surround haut-parleur"),
+        FurnitureType("enceinte_plafond", "Enceinte de plafond", "⭕", CINE, 0.24f, 0.24f, 0.04f, c(0xFFE8E8E6), c(0xFFF5F5F3), 2.46f, keywords = "atmos haut-parleur encastré"),
+        FurnitureType("caisson_basses", "Caisson de basses", "🔉", CINE, 0.4f, 0.45f, 0.45f, c(0xFF1E1E1E), c(0xFF0E0E0E), keywords = "subwoofer basses"),
+        FurnitureType("fauteuil_cinema", "Fauteuil de cinéma", "💺", CINE, 0.85f, 1.0f, 1.05f, c(0xFF3A1F24), c(0xFF22191B), keywords = "relax inclinable"),
+        FurnitureType("estrade", "Estrade", "🟫", CINE, 3.0f, 1.7f, 0.3f, c(0xFF2E2A2E), c(0xFF6E6A70), keywords = "gradin praticable"),
+        FurnitureType("ciel_etoile", "Ciel étoilé", "✨", CINE, 3.0f, 3.0f, 0.025f, c(0xFF0D1220), c(0xFFFFFFFF), 2.47f, keywords = "fibre optique plafond étoiles"),
+        // Acoustique
+        FurnitureType("panneau_acoustique", "Panneau acoustique", "🔲", ACOU, 0.6f, 0.05f, 1.2f, c(0xFF4F5D63), c(0xFF3A464B), 0.6f, keywords = "absorbant mousse laine"),
+        FurnitureType("tableau_acoustique", "Tableau acoustique", "🖼️", ACOU, 1.0f, 0.04f, 0.7f, c(0xFF8FA39B), c(0xFFB9925F), 0.95f, keywords = "panneau décoratif absorbant"),
+        FurnitureType("panneau_tasseaux", "Panneau de tasseaux", "🪵", ACOU, 1.2f, 0.03f, 2.4f, c(0xFFB0835A), c(0xFF1F1F1F), keywords = "lames bois acoustique"),
+        FurnitureType("piege_basses", "Piège à basses", "📐", ACOU, 0.4f, 0.4f, 2.0f, c(0xFF3D4449), c(0xFF2A2F33), keywords = "bass trap angle"),
+        FurnitureType("diffuseur", "Diffuseur", "🧩", ACOU, 0.6f, 0.15f, 0.6f, c(0xFFC49A6C), c(0xFF8A6440), 1.0f, keywords = "skyline bois"),
+        FurnitureType("nuage_acoustique", "Nuage acoustique", "☁️", ACOU, 1.2f, 1.2f, 0.2f, c(0xFFEDEBE6), c(0xFF9A9A9A), 2.3f, keywords = "plafond suspendu absorbant"),
+        FurnitureType("rideau", "Rideau épais", "🪟", ACOU, 1.6f, 0.12f, 2.4f, c(0xFF5B6770), c(0xFF7A858D), keywords = "voilage velours occultant"),
         // Extérieur
         FurnitureType("table_jardin", "Table de jardin", "⛱️", EXT, 1.6f, 0.9f, 0.74f, c(0xFF9A7B5C), ANTHRACITE),
         FurnitureType("chaise_jardin", "Chaise de jardin", "🪑", EXT, 0.55f, 0.6f, 0.85f, ANTHRACITE, c(0xFF9A7B5C)),
@@ -217,6 +239,13 @@ object FurnitureCatalog {
         "applique_ext" -> floatArrayOf(0f, f.h * 0.5f, f.d / 2f + 0.15f)
         else -> null
     }
+
+    /** Pièce qui brille d'elle-même (étoiles du ciel étoilé). */
+    fun glows(f: Furniture, part: Part): Boolean = f.type == "ciel_etoile" && part.color == f.color2
+
+    /** Surface d'image : toile de l'écran ou dalle de la télévision. */
+    fun isScreen(f: Furniture, part: Part): Boolean =
+        (f.type == "ecran_projection" && part.color == f.color2 && part.sy > 0.1f) || (f.type == "tv" && part.color == f.color && part.sy > 0.1f)
 
     /** Contour au sol d'une pièce (repère local x, z), pour le plan 2D. */
     fun outline(part: Part): FloatArray {
@@ -921,11 +950,156 @@ object FurnitureCatalog {
                         cyl(cos(a) * w * 0.46f, sin(a) * d * 0.46f, 0.04f, 0.04f, 0f, h, c1)
                     }
                 }
+                // ------------------------------------------------ home cinéma
+                "ecran_projection" -> {
+                    val fr = min(0.08f, min(w, h) * 0.06f)
+                    box(left, right, 0f, h, back, front - 0.004f, c1)
+                    box(left + fr, right - fr, fr, h - fr, front - 0.006f, front, c2)
+                }
+                "videoprojecteur" -> {
+                    val body = min(0.15f, h)
+                    box(left, right, 0f, body, back, front - 0.02f, c1)
+                    box(left + w * 0.15f, left + w * 0.45f, body * 0.2f, body * 0.8f, front - 0.02f, front, c2)
+                    box(left + 0.02f, right - 0.02f, body * 0.35f, body * 0.45f, back - 0.002f, back, DARK)
+                    if (h > body + 0.01f) {
+                        box(-0.08f, 0.08f, body, body + 0.01f, -0.08f, 0.08f, METAL)
+                        cyl(0f, 0f, 0.035f, 0.035f, body, h - 0.01f, METAL)
+                        cyl(0f, 0f, 0.12f, 0.12f, h - 0.01f, h, METAL)
+                    }
+                }
+                "enceinte_colonne" -> {
+                    box(left - 0.02f, right + 0.02f, 0f, 0.025f, back - 0.02f, front + 0.02f, DARK)
+                    box(left, right, 0.03f, h, back, front - 0.012f, c1)
+                    box(left + 0.01f, right - 0.01f, 0.05f, h - 0.02f, front - 0.012f, front, c2)
+                    val dr = min(w * 0.65f, 0.15f)
+                    for (yy in floatArrayOf(h * 0.42f, h * 0.62f)) box(-dr / 2f, dr / 2f, yy - dr / 2f, yy + dr / 2f, front, front + 0.006f, c(0xFF333333))
+                    box(-0.025f, 0.025f, h * 0.8f - 0.025f, h * 0.8f + 0.025f, front, front + 0.006f, c(0xFF555555))
+                }
+                "enceinte_biblio" -> {
+                    val spk = min(0.34f, h * 0.36f)
+                    val top = h - spk
+                    box(left, right, 0f, 0.02f, back, front, DARK)
+                    box(-0.03f, 0.03f, 0.02f, top - 0.012f, -0.03f, 0.03f, DARK)
+                    box(left + 0.02f, right - 0.02f, top - 0.012f, top, back + 0.02f, front - 0.02f, DARK)
+                    box(left + 0.01f, right - 0.01f, top, h, back + 0.01f, front - 0.022f, c1)
+                    box(left + 0.02f, right - 0.02f, top + 0.01f, h - 0.01f, front - 0.022f, front - 0.012f, c2)
+                    box(-0.055f, 0.055f, top + spk * 0.2f, top + spk * 0.2f + 0.11f, front - 0.012f, front - 0.006f, c(0xFF333333))
+                }
+                "enceinte_centrale" -> {
+                    box(left, right, 0f, h, back, front - 0.012f, c1)
+                    box(left + 0.01f, right - 0.01f, 0.01f, h - 0.01f, front - 0.012f, front, c2)
+                    val dr = min(h * 0.6f, 0.12f)
+                    for (xx in floatArrayOf(-w * 0.3f, w * 0.3f)) box(xx - dr / 2f, xx + dr / 2f, h / 2f - dr / 2f, h / 2f + dr / 2f, front, front + 0.005f, c(0xFF333333))
+                    box(-0.025f, 0.025f, h / 2f - 0.025f, h / 2f + 0.025f, front, front + 0.005f, c(0xFF555555))
+                }
+                "enceinte_murale" -> {
+                    box(left, right, 0f, h, back, front - 0.01f, c1)
+                    box(left + 0.008f, right - 0.008f, 0.008f, h - 0.008f, front - 0.01f, front, c2)
+                    box(-0.012f, 0.012f, h * 0.3f, h * 0.7f, back - 0.02f, back, DARK)
+                }
+                "enceinte_plafond" -> {
+                    cyl(0f, 0f, w, d, h * 0.8f, h, c1)
+                    cyl(0f, 0f, w * 0.88f, d * 0.88f, 0f, h * 0.8f, c2)
+                }
+                "caisson_basses" -> {
+                    box(left, right, 0.03f, h, back, front - 0.01f, c1)
+                    val dr = min(w, h) * 0.72f
+                    box(-dr / 2f, dr / 2f, 0.03f + (h - 0.03f) / 2f - dr / 2f, 0.03f + (h - 0.03f) / 2f + dr / 2f, front - 0.01f, front, c2)
+                    for (x in floatArrayOf(left + 0.05f, right - 0.05f)) for (z in floatArrayOf(back + 0.05f, front - 0.05f)) cyl(x, z, 0.04f, 0.04f, 0f, 0.03f, METAL)
+                }
+                "fauteuil_cinema" -> {
+                    val armW = min(0.13f, w * 0.16f)
+                    val seat = 0.48f
+                    box(left + armW, right - armW, 0.08f, seat - 0.12f, back + 0.1f, front - 0.04f, c1)
+                    box(left + armW + 0.01f, right - armW - 0.01f, seat - 0.12f, seat, back + 0.2f, front - 0.04f, c1)
+                    box(left + armW, right - armW, 0.08f, h, back, back + 0.2f, c1)
+                    box(left + armW + 0.03f, right - armW - 0.03f, h - 0.3f, h - 0.04f, back + 0.2f, back + 0.3f, c1)
+                    box(left + armW + 0.02f, right - armW - 0.02f, 0.1f, seat - 0.15f, front - 0.04f, front, c2)
+                    for (x0 in floatArrayOf(left, right - armW)) {
+                        box(x0, x0 + armW, 0.04f, 0.66f, back, front - 0.08f, c2)
+                        cyl(x0 + armW / 2f, front - 0.2f, armW * 0.6f, armW * 0.6f, 0.62f, 0.665f, c(0xFF111111))
+                    }
+                    box(left, right, 0f, 0.04f, back + 0.04f, front - 0.1f, DARK)
+                }
+                "estrade" -> {
+                    box(left, right, 0f, h - 0.01f, back, front, c1)
+                    box(left, right, h - 0.01f, h, back, front, c1)
+                    box(left, right, h - 0.025f, h - 0.012f, front - 0.004f, front + 0.002f, c(0xFFFFE3A0))
+                }
+                "ciel_etoile" -> {
+                    box(left, right, 0.004f, h, back, front, c1)
+                    val rnd = java.util.Random((w * 1000).toLong() * 31 + (d * 1000).toLong())
+                    val n = (w * d * 14f).toInt().coerceIn(20, 240)
+                    for (i in 0 until n) {
+                        val x = left + 0.03f + rnd.nextFloat() * (w - 0.06f)
+                        val z = back + 0.03f + rnd.nextFloat() * (d - 0.06f)
+                        val sz = 0.006f + rnd.nextFloat() * rnd.nextFloat() * 0.014f
+                        box(x - sz / 2f, x + sz / 2f, 0f, 0.004f, z - sz / 2f, z + sz / 2f, c2)
+                    }
+                }
+                // ------------------------------------------------ acoustique
+                "panneau_acoustique" -> {
+                    box(left, right, 0f, h, back, front - 0.006f, c2)
+                    box(left + 0.008f, right - 0.008f, 0.008f, h - 0.008f, front - 0.006f, front, c1)
+                }
+                "tableau_acoustique" -> {
+                    box(left, right, 0f, h, back, front - 0.004f, c2)
+                    val m = 0.015f
+                    box(left + m, right - m, h * 0.42f, h - m, front - 0.004f, front, c1)
+                    box(left + m, right - m, m, h * 0.42f, front - 0.004f, front, mixColor(c1, c(0xFF2E3A3A), 0.35f))
+                    box(left + w * 0.6f, left + w * 0.75f, h * 0.55f, h * 0.55f + w * 0.15f, front, front + 0.002f, mixColor(c2, c(0xFFFFFFFF), 0.4f))
+                }
+                "panneau_tasseaux" -> {
+                    box(left, right, 0f, h, back, back + 0.012f, c2)
+                    val pitch = 0.055f
+                    var x = left + 0.014f
+                    while (x + 0.027f <= right + 1e-4f) {
+                        box(x, x + 0.027f, 0f, h, back + 0.012f, front, c1)
+                        x += pitch
+                    }
+                }
+                "piege_basses" -> {
+                    box(left, right, 0f, h - 0.02f, back, front, c1)
+                    box(left, right, h - 0.02f, h, back, front, c2)
+                    box(left, right, 0f, 0.03f, back, front, c2)
+                }
+                "diffuseur" -> {
+                    box(left, right, 0f, h, back, back + 0.02f, c2)
+                    val n = 7
+                    val cw = w / n
+                    val ch = h / n
+                    val rnd = java.util.Random(11)
+                    for (i in 0 until n) for (j in 0 until n) {
+                        val depth = 0.02f + (rnd.nextInt(6)) * (d - 0.04f) / 5f
+                        box(left + i * cw + 0.002f, left + (i + 1) * cw - 0.002f, j * ch + 0.002f, (j + 1) * ch - 0.002f, back + 0.02f, back + 0.02f + depth, if ((i + j) % 2 == 0) c1 else mixColor(c1, c2, 0.3f))
+                    }
+                }
+                "nuage_acoustique" -> {
+                    val t = min(0.05f, h)
+                    box(left, right, 0f, t, back, front, c1)
+                    if (h > t + 0.01f) for (x in floatArrayOf(left + 0.1f, right - 0.1f)) for (z in floatArrayOf(back + 0.1f, front - 0.1f)) cyl(x, z, 0.006f, 0.006f, t, h, c2)
+                }
+                "rideau" -> {
+                    val n = max(4, (w / 0.11f).toInt())
+                    val fw = w / n
+                    for (i in 0 until n) {
+                        val x0 = left + i * fw
+                        if (i % 2 == 0) box(x0, x0 + fw * 1.05f, 0.01f, h - 0.04f, back + 0.02f, front, c1)
+                        else box(x0, x0 + fw * 1.05f, 0.01f, h - 0.04f, back + 0.04f, front - d * 0.45f, c2)
+                    }
+                    box(left - 0.02f, right + 0.02f, h - 0.03f, h, back, back + 0.025f, METAL)
+                }
                 else -> box(left, right, 0f, h, back, front, c1)
             }
         }
         val tex = f.texture
         return if (tex == null) b.list else b.list.map { if (it.color == f.color) it.copy(tex = tex, texScale = f.texScale) else it }
+    }
+
+    private fun mixColor(a: Int, b: Int, t: Float): Int {
+        fun ch(v: Int, s: Int) = (v shr s) and 0xFF
+        fun m(s: Int) = (ch(a, s) + (ch(b, s) - ch(a, s)) * t).toInt().coerceIn(0, 255)
+        return (0xFF shl 24) or (m(16) shl 16) or (m(8) shl 8) or m(0)
     }
 
     // Palettes proposées

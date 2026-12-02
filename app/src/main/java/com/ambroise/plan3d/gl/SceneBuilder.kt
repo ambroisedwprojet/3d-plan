@@ -29,7 +29,9 @@ class Box3(
     val size: FloatArray? = null,
     val texOff: FloatArray? = null,
     val emissive: Boolean = false,
-    val shadow: Boolean = false
+    val shadow: Boolean = false,
+    /** Effet : 3 = image projetée (écran allumé, sans éclairage). */
+    val fx: Int = 0
 )
 
 /**
@@ -61,7 +63,9 @@ class SceneOptions(
     val poolZone: Long = -1L,
     val poolEquip: Int = -1,
     /** Les murs portent ombre (mode cinéma : taches de soleil par les fenêtres). */
-    val wallShadows: Boolean = false
+    val wallShadows: Boolean = false,
+    /** Séance : écrans allumés (image de film) ; les lampes s'éteignent et seul l'écran éclaire. */
+    val screenOn: Boolean = false
 ) {
     companion object { val DEFAULT = SceneOptions() }
 }
@@ -485,7 +489,7 @@ object SceneBuilder {
                 models.add(ModelInst(m, mid, hl, f.w, f.h, f.d))
                 continue
             }
-            val lamp = FurnitureCatalog.lightOf(f)
+            val lamp = if (opts.screenOn) null else FurnitureCatalog.lightOf(f)
             if (lamp != null) {
                 val q = f.localToPlan(lamp[0], lamp[2])
                 lights.add(q.x); lights.add(y0 + f.elevation + lamp[1]); lights.add(q.y)
@@ -494,12 +498,20 @@ object SceneBuilder {
             val lampColor = if (lamp != null) f.color2 else 0
             for (part in FurnitureCatalog.parts(f)) {
                 val pos = f.localToPlan(part.cx, part.cz)
+                val screen = opts.screenOn && FurnitureCatalog.isScreen(f, part)
+                if (screen) {
+                    val c = f.localToPlan(part.cx, part.cz + part.sz / 2f + 0.8f)
+                    lights.add(c.x); lights.add(y0 + f.elevation + part.cy); lights.add(c.y)
+                    lightCols.add(0.55f); lightCols.add(0.6f); lightCols.add(0.75f)
+                }
                 boxes.add(Box3(
-                    box(pos.x, y0 + f.elevation + part.cy, pos.y, f.rotation + part.ry, part.sx, part.sy, part.sz), part.color, part.alpha, hl,
-                    shape = part.shape, tex = part.tex, texScale = part.texScale,
-                    size = if (part.tex != null) floatArrayOf(part.sx, part.sy, part.sz) else null,
-                    emissive = lamp != null && part.color == lampColor,
-                    shadow = part.alpha > 0.99f && part.sy > 0.02f && li == 0
+                    box(pos.x, y0 + f.elevation + part.cy, pos.y, f.rotation + part.ry, part.sx, part.sy, part.sz), if (screen) 0xFFFFFFFF.toInt() else part.color, part.alpha, hl,
+                    shape = part.shape, tex = if (screen) "b:film" else part.tex, texScale = if (screen) part.sx else part.texScale,
+                    size = if (screen || part.tex != null) floatArrayOf(part.sx, part.sy, part.sz) else null,
+                    texOff = if (screen) floatArrayOf(part.sx / 2f, -part.sy / 2f, 0f) else null,
+                    emissive = (lamp != null && part.color == lampColor) || FurnitureCatalog.glows(f, part) || screen,
+                    shadow = part.alpha > 0.99f && part.sy > 0.02f && li == 0,
+                    fx = if (screen) 3 else 0
                 ))
             }
         }
@@ -515,11 +527,11 @@ object SceneBuilder {
                 }
                 if (wallsCut && fx.z - fx.h / 2f > cutH) continue
                 val hl = fx.id == selectedFixture
-                if (fx.type == "plafonnier" || fx.type == "spot") {
+                if ((fx.type == "plafonnier" || fx.type == "spot") && !opts.screenOn) {
                     lights.add(fx.x); lights.add(y0 + fx.z - fx.h / 2f - 0.05f); lights.add(fx.y)
                     lightCols.add(1f); lightCols.add(0.8f); lightCols.add(0.55f)
                 }
-                val glow = fx.type == "plafonnier" || fx.type == "spot"
+                val glow = (fx.type == "plafonnier" || fx.type == "spot") && !opts.screenOn
                 for (part in FixtureCatalog.parts(fx)) {
                     val pos = fx.localToPlan(part.cx, part.cz)
                     boxes.add(Box3(box(pos.x, y0 + fx.z + part.cy, pos.y, fx.rotation, part.sx, part.sy, part.sz), part.color, part.alpha, hl, emissive = glow))
