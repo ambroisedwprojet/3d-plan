@@ -21,9 +21,11 @@ class Opening(
     var width: Float,
     var height: Float,
     var sill: Float,
-    var type: OpeningType
+    var type: OpeningType,
+    /** Volets : "" (aucun), "roulant" ou "battants". */
+    var shutter: String = ""
 ) {
-    fun copy() = Opening(id, wallId, t, width, height, sill, type)
+    fun copy() = Opening(id, wallId, t, width, height, sill, type, shutter)
 }
 
 /**
@@ -113,6 +115,8 @@ class Project(var id: String, var name: String) {
     var kind = "interieur"
     /** Angle du nord depuis le haut du plan, sens horaire (degrés). */
     var north = 0f
+    /** Fermeture des volets (0 = ouverts, 1 = fermés), réglée dans le mode cinéma. */
+    var shutterClose = 0f
     var latitude = 46.5f
     var longitude = 2.5f
     var sunMonth = 6
@@ -252,6 +256,7 @@ class Project(var id: String, var name: String) {
         palette.clear(); palette.addAll(o.palette)
         roomNames.clear(); roomNames.putAll(o.roomNames)
         zones.clear(); zones.addAll(o.zones)
+        shutterClose = o.shutterClose
         roomStyles.clear(); roomStyles.addAll(o.roomStyles)
         levels.clear(); levels.addAll(o.levels)
         activeLevel = o.activeLevel

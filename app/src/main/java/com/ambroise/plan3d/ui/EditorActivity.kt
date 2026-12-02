@@ -57,6 +57,7 @@ class EditorActivity : Activity() {
         private const val REQ_PLAN_FURN = 27
         private const val REQ_POOL = 28
         private const val REQ_ROOM_INSPI = 29
+        private const val REQ_CINEMA = 30
     }
 
     private lateinit var store: ProjectStore
@@ -315,7 +316,10 @@ class EditorActivity : Activity() {
         ctrl.addView(fit, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
         val shot = Ui.button(this, "📸  Capture", Ui.Style.CHIP) { capture3D() }
         shot.textSize = 13.5f
-        ctrl.addView(shot, Ui.lp(-1, dp(40)))
+        ctrl.addView(shot, Ui.lp(-1, dp(40)).apply { bottomMargin = dp(6) })
+        val cine = Ui.button(this, "🎬  Cinéma", Ui.Style.CHIP_ON) { openCinema() }
+        cine.textSize = 13.5f
+        ctrl.addView(cine, Ui.lp(-1, dp(40)))
         box.addView(ctrl, FrameLayout.LayoutParams(dp(168), -2, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(10), dp(10), 0) })
 
         val hint = Ui.text(this, "1 doigt : tourner · 2 doigts : zoom et déplacement · glisse un meuble pour le bouger", 12.5f, Color.WHITE).apply {
@@ -396,6 +400,10 @@ class EditorActivity : Activity() {
 
     private fun rebuildPanel() {
         panel.removeAllViews()
+        if (::scene.isInitialized && scene.poolTouch.tool != null) {
+            val sel = state.selection
+            if (sel !is Selection.ZoneSel || state.project.zones.none { it.id == sel.id && it.type == "piscine" }) { scene.poolTouch.tool = null; scene.poolTouch.clearSelection() }
+        }
         when (val s = state.selection) {
             is Selection.Furn -> {
                 val f = state.project.furn(s.id)
@@ -1044,6 +1052,50 @@ class EditorActivity : Activity() {
         openPoolStudio(z)
     }
 
+    /** Équipements de la piscine à poser au doigt dans la vue 3D. */
+    private fun poolEquipSection(z: com.ambroise.plan3d.model.Zone) {
+        if (!::scene.isInitialized) return
+        val P = com.ambroise.plan3d.model.Pool
+        add(Ui.section(this, "💦  Équipements (dans la vue 3D)"))
+        val tool = scene.poolTouch.tool
+        add(Ui.text(this, if (tool == null) "Choisis un équipement puis touche une paroi ou le fond du bassin dans la vue 3D. Glisse un équipement pour le déplacer."
+            else "Outil : " + when (tool) {
+                com.ambroise.plan3d.gl.PoolEquipTouch.MOVE -> "déplacer (glisse un équipement)"
+                com.ambroise.plan3d.gl.PoolEquipTouch.DELETE -> "retirer (touche un équipement)"
+                else -> "${P.equipType(tool).label.lowercase()} — touche la paroi ou le fond dans la vue 3D (${P.equipType(tool).hint})"
+            }, 12.5f, Palette.TEXT_SOFT), 0)
+        fun pick(t: String?) {
+            scene.poolTouch.tool = if (scene.poolTouch.tool == t) null else t
+            scene.poolTouch.clearSelection()
+            if (scene.poolTouch.tool != null && viewMode == 0) { viewMode = 2; applyViewMode() }
+            scene.rebuild()
+            rebuildPanel()
+        }
+        val chips = P.equipTypes.map { t ->
+            Ui.button(this, "${t.emoji} ${t.label}", if (tool == t.id) Ui.Style.CHIP_ON else Ui.Style.CHIP) { pick(t.id) }.apply { textSize = 12.5f }
+        } + listOf(
+            Ui.button(this, "✋ Déplacer", if (tool == com.ambroise.plan3d.gl.PoolEquipTouch.MOVE) Ui.Style.CHIP_ON else Ui.Style.CHIP) { pick(com.ambroise.plan3d.gl.PoolEquipTouch.MOVE) }.apply { textSize = 12.5f },
+            Ui.button(this, "🗑 Retirer", if (tool == com.ambroise.plan3d.gl.PoolEquipTouch.DELETE) Ui.Style.CHIP_ON else Ui.Style.CHIP) { pick(com.ambroise.plan3d.gl.PoolEquipTouch.DELETE) }.apply { textSize = 12.5f }
+        )
+        for (row in chips.chunked(2)) addButtons(*row.toTypedArray())
+        val eq = P.equipment(z)
+        val counts = P.equipTypes.mapNotNull { t -> eq.count { it.type == t.id }.takeIf { it > 0 }?.let { "${t.emoji} $it" } }
+        add(Ui.text(this, (if (P.customEquipment(z)) "Placés à la main : " else "Disposition automatique : ") + counts.joinToString("  ").ifEmpty { "aucun" }, 13f, Palette.TEXT), 6)
+        for (a in P.equipmentAdvice(z)) add(Ui.text(this, a, 12.5f, Palette.TEXT_SOFT), 2)
+        if (P.customEquipment(z)) addButtons(Ui.button(this, "↺  Disposition automatique") {
+            edit { P.resetEquipment(z) }
+            scene.poolTouch.clearSelection()
+            rebuildPanel()
+        })
+    }
+
+    private fun openCinema() {
+        handler.removeCallbacks(saveTask)
+        store.save(state.project)
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(this, CinemaActivity::class.java).putExtra(CinemaActivity.EXTRA_PROJECT, state.project.id), REQ_CINEMA)
+    }
+
     private fun openRoomInspiration(r: RoomDetector.Face, source: String? = null) {
         handler.removeCallbacks(saveTask)
         store.save(state.project)
@@ -1124,6 +1176,7 @@ class EditorActivity : Activity() {
                     "💧 ${String.format(Locale.FRANCE, "%.1f", vol)} m³, soit ${String.format(Locale.FRANCE, "%,d", (vol * 1000f).toInt())} litres"), 8)
                 addButtons(Ui.button(this, "🎨  Ouvrir le studio piscine", Ui.Style.PRIMARY) { openPoolStudio(z) })
                 add(Ui.text(this, "Forme, profondeur, revêtement et couleur, margelles, escalier, toboggan, plongeoir, cascade, spa, éclairage, couverture, chauffage… avec aperçu 3D.", 12.5f, Palette.TEXT_SOFT), 4)
+                poolEquipSection(z)
             }
             "bassin" -> add(Ui.numberField(this, "Profondeur", z.depth * 100f, "cm") { v -> edit { z.depth = (v / 100f).coerceIn(0.1f, 3f) } }, 8)
             "dalle" -> add(Ui.numberField(this, "Épaisseur", z.depth * 100f, "cm") { v -> edit { z.depth = (v / 100f).coerceIn(0.05f, 0.5f) } }, 8)
@@ -1428,6 +1481,11 @@ class EditorActivity : Activity() {
         add(Ui.numberField(this, "Largeur", o.width * 100f, "cm") { v -> edit { o.width = v / 100f; state.clampOpening(o) } }, 0)
         add(Ui.numberField(this, "Hauteur", o.height * 100f, "cm") { v -> edit { o.height = v / 100f; state.clampOpening(o) } }, 0)
         if (!isDoor) add(Ui.numberField(this, "Allège (hauteur du bas)", o.sill * 100f, "cm") { v -> edit { o.sill = v / 100f; state.clampOpening(o) } }, 0)
+        add(Ui.text(this, "Volets", 12.5f, Palette.TEXT_SOFT), 8)
+        addButtons(*listOf("" to "Aucun", "roulant" to "Roulant", "battants" to "Battants").map { (k, l) ->
+            Ui.button(this, l, if (o.shutter == k) Ui.Style.CHIP_ON else Ui.Style.CHIP) { edit { o.shutter = k }; rebuildPanel() }.apply { textSize = 13f }
+        }.toTypedArray())
+        if (o.shutter.isNotEmpty()) add(Ui.text(this, "Ouvre ou ferme tous les volets dans le mode 🎬 Cinéma pour voir l'effet sur la lumière.", 12.5f, Palette.TEXT_SOFT), 4)
         add(Ui.tip(this, "Glisse l'ouverture le long du mur avec l'outil Sélection."), 10)
         add(Ui.section(this, "Actions"))
         addButtons(Ui.button(this, if (isDoor) "Transformer en fenêtre" else "Transformer en porte") {
@@ -1584,7 +1642,7 @@ class EditorActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_POOL || requestCode == REQ_ROOM_INSPI) {
+        if (requestCode == REQ_POOL || requestCode == REQ_ROOM_INSPI || requestCode == REQ_CINEMA) {
             if (resultCode == RESULT_OK) store.load(state.project.id)?.let { fresh ->
                 state.checkpoint()
                 val sel = state.selection

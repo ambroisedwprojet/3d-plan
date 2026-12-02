@@ -24,6 +24,12 @@ class ScenePreviewView(context: Context) : GLSurfaceView(context) {
         get() = renderer.night
         set(v) { renderer.night = v; requestRender() }
 
+    /** Gestes de placement des équipements de piscine (null = la vue tourne simplement). */
+    var equipTouch: PoolEquipTouch? = null
+    private var equipGesture = false
+
+    fun ray(x: Float, y: Float) = cam.ray(x, y, width, height)
+
     init {
         setEGLContextClientVersion(2)
         setEGLConfigChooser { egl, display ->
@@ -60,10 +66,19 @@ class ScenePreviewView(context: Context) : GLSurfaceView(context) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { lx = e.x; ly = e.y; parent?.requestDisallowInterceptTouchEvent(true) }
-            MotionEvent.ACTION_POINTER_DOWN -> if (e.pointerCount >= 2) lastDist = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+            MotionEvent.ACTION_DOWN -> {
+                lx = e.x; ly = e.y; parent?.requestDisallowInterceptTouchEvent(true)
+                equipGesture = equipTouch?.down(e.x, e.y) == true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (equipGesture) { equipTouch?.up(); equipGesture = false }
+                if (e.pointerCount >= 2) lastDist = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (equipGesture) { equipTouch?.up(); equipGesture = false }
             MotionEvent.ACTION_MOVE -> {
-                if (e.pointerCount >= 2) {
+                if (equipGesture) {
+                    equipTouch?.move(e.x, e.y)
+                } else if (e.pointerCount >= 2) {
                     val d = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
                     if (lastDist > 0f) cam.zoom(d / lastDist)
                     lastDist = d

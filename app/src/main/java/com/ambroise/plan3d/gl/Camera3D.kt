@@ -1,8 +1,11 @@
 package com.ambroise.plan3d.gl
 
 import android.opengl.Matrix
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tan
 
 /** Caméra : orbite autour de la pièce, vue de dessus, ou visite à hauteur d'yeux. */
@@ -29,7 +32,48 @@ class Camera3D {
 
     private fun rad(d: Float) = Math.toRadians(d.toDouble()).toFloat()
 
-    fun fov(): Float = if (mode == Mode.WALK) 68f else 50f
+    /** Angle de vue imposé (mode cinéma), 0 = celui du mode. */
+    @Volatile var fovOverride = 0f
+
+    fun fov(): Float = if (fovOverride > 0f) fovOverride else if (mode == Mode.WALK) 68f else 50f
+
+    fun copyFrom(o: Camera3D) {
+        mode = o.mode; tx = o.tx; tz = o.tz; ty = o.ty; yaw = o.yaw; pitch = o.pitch; dist = o.dist
+        ex = o.ex; ez = o.ez; eyeH = o.eyeH; wyaw = o.wyaw; wpitch = o.wpitch; fovOverride = o.fovOverride
+    }
+
+    /** Place la caméra en [eye] et la tourne vers [target] (mode visite). */
+    fun lookAt(eye: FloatArray, target: FloatArray) {
+        mode = Mode.WALK
+        ex = eye[0]; eyeH = eye[1]; ez = eye[2]
+        val dx = target[0] - eye[0]; val dy = target[1] - eye[1]; val dz = target[2] - eye[2]
+        val l = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(1e-5f)
+        wpitch = Math.toDegrees(asin((dy / l).toDouble().coerceIn(-1.0, 1.0))).toFloat()
+        wyaw = Math.toDegrees(atan2(-dx.toDouble(), -dz.toDouble())).toFloat()
+    }
+
+    /** Rayon (origine, direction normalisée) sous le point (sx, sy) d'une vue de w × h pixels. */
+    fun ray(sx: Float, sy: Float, w: Int, h: Int): Pair<FloatArray, FloatArray> {
+        val view = FloatArray(16)
+        val proj = FloatArray(16)
+        val vp = FloatArray(16)
+        val inv = FloatArray(16)
+        view(view)
+        proj(proj, w.coerceAtLeast(1).toFloat() / h.coerceAtLeast(1).toFloat())
+        Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
+        Matrix.invertM(inv, 0, vp, 0)
+        val nx = 2f * sx / w.coerceAtLeast(1) - 1f
+        val ny = 1f - 2f * sy / h.coerceAtLeast(1)
+        val n = FloatArray(4)
+        val f = FloatArray(4)
+        Matrix.multiplyMV(n, 0, inv, 0, floatArrayOf(nx, ny, -1f, 1f), 0)
+        Matrix.multiplyMV(f, 0, inv, 0, floatArrayOf(nx, ny, 1f, 1f), 0)
+        val o = floatArrayOf(n[0] / n[3], n[1] / n[3], n[2] / n[3])
+        val e = floatArrayOf(f[0] / f[3], f[1] / f[3], f[2] / f[3])
+        val d = floatArrayOf(e[0] - o[0], e[1] - o[1], e[2] - o[2])
+        val l = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).coerceAtLeast(1e-6f)
+        return Pair(o, floatArrayOf(d[0] / l, d[1] / l, d[2] / l))
+    }
 
     fun eye(): FloatArray = when (mode) {
         Mode.ORBIT -> {

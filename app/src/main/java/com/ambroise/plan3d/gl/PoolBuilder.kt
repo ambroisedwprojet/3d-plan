@@ -24,6 +24,7 @@ object PoolBuilder {
     private const val WHITE = 0xFFF4F6F7.toInt()
     private const val INOX = 0xFFCFD4D8.toInt()
     private const val DARK = 0xFF34373B.toInt()
+    private const val HIGHLIGHT = 0xFFFF8A3D.toInt()
 
     private class Mesh {
         val d = ArrayList<Float>()
@@ -39,7 +40,7 @@ object PoolBuilder {
             v(a, n); v(b, n); v(c, n)
         }
         fun quad(a: FloatArray, b: FloatArray, c: FloatArray, d2: FloatArray) { tri(a, b, c); tri(a, c, d2) }
-        fun batch(color: Int, tex: String? = null, scale: Float = 1f, alpha: Float = 1f) = MeshBatch(color, d.toFloatArray(), tex, scale, alpha)
+        fun batch(color: Int, tex: String? = null, scale: Float = 1f, alpha: Float = 1f, fx: Int = 0) = MeshBatch(color, d.toFloatArray(), tex, scale, alpha, fx)
     }
 
     private fun box(x: Float, y: Float, z: Float, ang: Float, sx: Float, sy: Float, sz: Float): FloatArray {
@@ -69,7 +70,8 @@ object PoolBuilder {
         return clip(p1, { it.x <= x1 }) { a, b -> atX(a, b, x1) }
     }
 
-    fun build(z: Zone, boxes: ArrayList<Box3>, meshes: ArrayList<MeshBatch>, lights: ArrayList<Float>, lightCols: ArrayList<Float>) {
+    /** [selectedEquip] = numéro de l'équipement en cours de placement (surligné). */
+    fun build(z: Zone, boxes: ArrayList<Box3>, meshes: ArrayList<MeshBatch>, lights: ArrayList<Float>, lightCols: ArrayList<Float>, selectedEquip: Int = -1) {
         if (z.points.size < 3) return
         Pool.init(z)
         val local = Pool.localPoints(z)
@@ -108,7 +110,7 @@ object PoolBuilder {
                 walls.quad(P(p0.x, p0.y, top), P(p1.x, p1.y, top), P(p1.x, p1.y, b1), P(p0.x, p0.y, b0))
             }
         }
-        meshes.add(walls.batch(liner, linerTex, if (linerTex == "b:mosaique") 0.4f else 0.6f))
+        meshes.add(walls.batch(liner, linerTex, if (linerTex == "b:mosaique") 0.4f else 0.6f, fx = 2))
 
         // -------------------------------------------------------------- fond (bandes suivant le profil)
         val floor = Mesh()
@@ -127,7 +129,7 @@ object PoolBuilder {
                 t += 3
             }
         }
-        meshes.add(floor.batch(Pool.mix(liner, 0xFFFFFFFF.toInt(), 0.12f), linerTex, if (linerTex == "b:mosaique") 0.4f else 0.6f))
+        meshes.add(floor.batch(Pool.mix(liner, 0xFFFFFFFF.toInt(), 0.12f), linerTex, if (linerTex == "b:mosaique") 0.4f else 0.6f, fx = 2))
 
         // -------------------------------------------------------------- murs extérieurs (semi-enterrée, hors-sol)
         if (top > 0.05f) {
@@ -167,7 +169,7 @@ object PoolBuilder {
         }
         val cover = Pool.s(z, "couverture", "aucune")
         val closed = Pool.b(z, "couverture_fermee") && cover != "aucune"
-        meshes.add(w.batch(Pool.waterColor(z), "b:eau", 2.2f, 0.5f))
+        meshes.add(w.batch(Pool.waterColor(z), "b:eau", 2.2f, 0.5f, fx = 1))
 
         // -------------------------------------------------------------- escalier et aménagements immergés
         val stepCol = Pool.mix(liner, WHITE, 0.55f)
@@ -222,31 +224,78 @@ object PoolBuilder {
             bx(deepX - dirIn * 0.02f, midY, water - 0.55f, water - 0.15f, 0.03f, 0.45f, WHITE)
             for (s in listOf(-0.1f, 0.1f)) bx(deepX - dirIn * 0.04f, midY + s, water - 0.33f, water - 0.27f, 0.05f, 0.06f, DARK, cyl = true)
         }
-        if (Pool.b(z, "jets")) {
-            for (k in 0 until 3) bx((minX + maxX) / 2f + (k - 1) * 0.45f, maxY - 0.03f, top - 0.75f, top - 0.68f, 0.07f, 0.06f, INOX, cyl = true)
+        // -------------------------------------------------------------- équipements (placés à la main ou automatiques)
+        val lightMode = Pool.s(z, "eclairage", "blanc").let { if (it == "aucun") "blanc" else it }
+        val palette = when (lightMode) {
+            "bleu" -> listOf(floatArrayOf(0.25f, 0.55f, 1.4f))
+            "couleur" -> listOf(floatArrayOf(0.4f, 0.4f, 1.6f), floatArrayOf(0.2f, 1.2f, 1.0f), floatArrayOf(1.2f, 0.3f, 1.1f))
+            else -> listOf(floatArrayOf(1.2f, 1.15f, 1.0f))
         }
-
-        // -------------------------------------------------------------- projecteurs
-        val lightMode = Pool.s(z, "eclairage", "blanc")
-        if (lightMode != "aucun") {
-            val n = Pool.lightCount(z)
-            val palette = when (lightMode) {
-                "bleu" -> listOf(floatArrayOf(0.25f, 0.55f, 1.4f))
-                "couleur" -> listOf(floatArrayOf(0.4f, 0.4f, 1.6f), floatArrayOf(0.2f, 1.2f, 1.0f), floatArrayOf(1.2f, 0.3f, 1.1f))
-                else -> listOf(floatArrayOf(1.2f, 1.15f, 1.0f))
+        var lightK = 0
+        for ((ei, e) in Pool.equipment(z).withIndex()) {
+            val sel = ei == selectedEquip
+            val t = Pool.equipType(e.type)
+            if (t.floor) {
+                val fy = top - Pool.depthAt(z, e.x, minX, maxX)
+                when (e.type) {
+                    "bulles" -> {
+                        bx(e.x, e.y, fy, fy + 0.02f, 0.6f, 0.6f, if (sel) HIGHLIGHT else Pool.mix(liner, WHITE, 0.7f), cyl = true)
+                        for (k in 0 until 7) {
+                            val a = k * 0.9f
+                            val r = 0.12f + (k % 3) * 0.07f
+                            val h = fy + 0.15f + ((k * 37) % 100) / 100f * (water - fy - 0.2f).coerceAtLeast(0.1f)
+                            bx(e.x + cos(a) * r, e.y + sin(a) * r, h, h + 0.05f, 0.05f, 0.05f, WHITE, 0.55f, cyl = true)
+                        }
+                    }
+                    else -> {
+                        bx(e.x, e.y, fy, fy + 0.015f, 0.3f, 0.3f, if (sel) HIGHLIGHT else WHITE)
+                        bx(e.x, e.y, fy + 0.01f, fy + 0.02f, 0.2f, 0.2f, DARK)
+                    }
+                }
+                continue
             }
-            for (k in 0 until n) {
-                // le long du côté y = minY, répartis
-                val lx = minX + (maxX - minX) * (k + 0.5f) / n
-                val inside = local.filter { abs(it.x - lx) < (maxX - minX) / (n * 2f) }.minOfOrNull { it.y } ?: minY
-                val ly = max(inside, minY) + 0.03f
-                val hy = top - 0.45f
-                val col = palette[k % palette.size]
-                val disc = 0xFF000000.toInt() or ((col[0] / 1.6f * 255).toInt().coerceIn(0, 255) shl 16) or ((col[1] / 1.6f * 255).toInt().coerceIn(0, 255) shl 8) or (col[2] / 1.6f * 255).toInt().coerceIn(0, 255)
-                bx(lx, ly, hy - 0.1f, hy + 0.1f, 0.2f, 0.03f, Pool.mix(disc, WHITE, 0.4f), emissive = true)
-                val q = Pool.toPlan(cen.x, cen.y, ang, Vec2(lx, ly + 0.6f))
-                lights.add(q.x); lights.add(hy); lights.add(q.y)
-                lightCols.add(col[0]); lightCols.add(col[1]); lightCols.add(col[2])
+            val (q, n) = Pool.snapWall(local, e.x, e.y)
+            val tan = Geo.deg(atan2(n.x, -n.y))
+            val y = top - e.depth
+            fun at(off: Float) = q + n * off
+            when (e.type) {
+                "jet" -> {
+                    val c0 = at(0.012f)
+                    bx(c0.x, c0.y, y - 0.045f, y + 0.045f, 0.09f, 0.025f, if (sel) HIGHLIGHT else INOX, rot = tan)
+                    val c1 = at(0.028f)
+                    bx(c1.x, c1.y, y - 0.018f, y + 0.018f, 0.036f, 0.012f, DARK, rot = tan)
+                }
+                "refoulement" -> {
+                    val c0 = at(0.012f)
+                    bx(c0.x, c0.y, y - 0.035f, y + 0.035f, 0.07f, 0.025f, if (sel) HIGHLIGHT else WHITE, rot = tan)
+                    val c1 = at(0.026f)
+                    bx(c1.x, c1.y, y - 0.012f, y + 0.012f, 0.024f, 0.01f, DARK, rot = tan)
+                }
+                "prise_balai" -> {
+                    val c0 = at(0.012f)
+                    bx(c0.x, c0.y, y - 0.04f, y + 0.04f, 0.08f, 0.025f, if (sel) HIGHLIGHT else WHITE, rot = tan)
+                    val c1 = at(0.026f)
+                    bx(c1.x, c1.y, y - 0.02f, y + 0.02f, 0.04f, 0.01f, 0xFF5A6066.toInt(), rot = tan)
+                }
+                "skimmer" -> {
+                    val c0 = at(0.01f)
+                    bx(c0.x, c0.y, top - 0.24f, top - 0.04f, 0.36f, 0.02f, if (sel) HIGHLIGHT else WHITE, rot = tan)
+                    val c1 = at(0.022f)
+                    bx(c1.x, c1.y, top - 0.2f, top - 0.08f, 0.28f, 0.01f, DARK, rot = tan)
+                    val lid = at(-0.42f)
+                    bx(lid.x, lid.y, top + 0.05f, top + 0.065f, 0.32f, 0.32f, 0xFFE9E6E0.toInt(), rot = tan)
+                }
+                "projecteur" -> {
+                    val col = palette[lightK++ % palette.size]
+                    val disc = 0xFF000000.toInt() or ((col[0] / 1.6f * 255).toInt().coerceIn(0, 255) shl 16) or ((col[1] / 1.6f * 255).toInt().coerceIn(0, 255) shl 8) or (col[2] / 1.6f * 255).toInt().coerceIn(0, 255)
+                    val c0 = at(0.015f)
+                    bx(c0.x, c0.y, y - 0.1f, y + 0.1f, 0.2f, 0.03f, if (sel) HIGHLIGHT else Pool.mix(disc, WHITE, 0.4f), rot = tan, emissive = !sel)
+                    val lq = Pool.toPlan(cen.x, cen.y, ang, at(0.6f))
+                    if (lights.size / 3 < 8) {
+                        lights.add(lq.x); lights.add(y); lights.add(lq.y)
+                        lightCols.add(col[0]); lightCols.add(col[1]); lightCols.add(col[2])
+                    }
+                }
             }
         }
 

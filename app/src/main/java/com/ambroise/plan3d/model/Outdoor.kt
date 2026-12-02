@@ -154,9 +154,9 @@ object Outdoor {
     }
 
     /** Obstacle simple : boîte orientée (centre, demi-largeurs, angle, bas, haut). */
-    private class Obstacle(val cx: Float, val cz: Float, val hx: Float, val hz: Float, val ang: Float, val y0: Float, val y1: Float)
+    internal class Obstacle(val cx: Float, val cz: Float, val hx: Float, val hz: Float, val ang: Float, val y0: Float, val y1: Float)
 
-    private fun obstacles(p: Project): List<Obstacle> {
+    internal fun obstacles(p: Project): List<Obstacle> {
         val out = ArrayList<Obstacle>()
         for (w in p.walls) {
             val h = wallHeight(p, w)
@@ -171,7 +171,7 @@ object Outdoor {
         return out
     }
 
-    private fun blocked(o: List<Obstacle>, px: Float, py: Float, pz: Float, dx: Float, dy: Float, dz: Float): Boolean {
+    internal fun blocked(o: List<Obstacle>, px: Float, py: Float, pz: Float, dx: Float, dy: Float, dz: Float): Boolean {
         for (b in o) {
             val c = cos(-b.ang); val s = sin(-b.ang)
             val rx = px - b.cx; val rz = pz - b.cz

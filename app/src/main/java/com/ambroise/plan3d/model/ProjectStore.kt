@@ -47,6 +47,7 @@ object ProjectJson {
             })
         }
         o.put("zones", zs)
+        if (p.shutterClose > 0f) o.put("shutterClose", p.shutterClose.toDouble())
         if (p.roomStyles.isNotEmpty()) {
             val rs = JSONArray()
             for (st in p.roomStyles) rs.put(JSONObject().apply {
@@ -76,6 +77,7 @@ object ProjectJson {
                 put("w", op.width.toDouble())
                 put("h", op.height.toDouble())
                 put("sill", op.sill.toDouble())
+                if (op.shutter.isNotEmpty()) put("shutter", op.shutter)
                 put("type", op.type.name)
             })
         }
@@ -126,6 +128,7 @@ object ProjectJson {
                 })
                 put("analyzed", i.analyzed)
                 put("added", i.added)
+                i.ai?.let { a -> put("ai", JSONArray().apply { for (v in a) put(v.toDouble()) }) }
             })
         }
         o.put("inspirations", insp)
@@ -169,6 +172,7 @@ object ProjectJson {
         p.modified = o.optLong("modified", p.created)
         var maxId = 0L
         p.kind = o.optString("kind", "interieur")
+        p.shutterClose = o.optDouble("shutterClose", 0.0).toFloat()
         o.optJSONArray("roomStyles")?.let { rs ->
             for (k in 0 until rs.length()) {
                 val r = rs.getJSONObject(k)
@@ -231,7 +235,7 @@ object ProjectJson {
                 Opening(
                     id, op.getLong("wall"), op.getDouble("t").toFloat(),
                     op.optDouble("w", 0.83).toFloat(), op.optDouble("h", 2.04).toFloat(),
-                    op.optDouble("sill", 0.0).toFloat(), type
+                    op.optDouble("sill", 0.0).toFloat(), type, op.optString("shutter", "")
                 )
             )
         }
@@ -301,7 +305,8 @@ object ProjectJson {
                         DetectedItem(d.optString("type", ""), d.optString("label", ""), d.optInt("color", 0), d.optDouble("conf", 0.0).toFloat())
                     },
                     i.optBoolean("analyzed", false),
-                    i.optLong("added", System.currentTimeMillis())
+                    i.optLong("added", System.currentTimeMillis()),
+                    i.optJSONArray("ai")?.let { a -> FloatArray(a.length()) { a.optDouble(it, 0.0).toFloat() } }
                 )
             )
         }
@@ -370,7 +375,23 @@ class ProjectStore(context: Context) {
 
     fun delete(id: String) {
         File(dir, "$id.json").delete()
+        File(dir, "$id.avant").delete()
     }
+
+    /** Mémorise l'état actuel comme version « avant » (pour comparer avant / après). */
+    fun saveSnapshot(p: Project) {
+        File(dir, "${p.id}.avant").writeText(ProjectJson.toJson(p).toString())
+    }
+
+    fun loadSnapshot(id: String): Project? {
+        val f = File(dir, "$id.avant")
+        if (!f.exists()) return null
+        return runCatching { ProjectJson.fromJson(JSONObject(f.readText())) }.getOrNull()
+    }
+
+    fun hasSnapshot(id: String): Boolean = File(dir, "$id.avant").exists()
+
+    fun snapshotDate(id: String): Long = File(dir, "$id.avant").lastModified()
 
     fun create(name: String): Project {
         val p = Project(UUID.randomUUID().toString(), name)

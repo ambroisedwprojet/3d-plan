@@ -32,8 +32,11 @@ class Box3(
     val shadow: Boolean = false
 )
 
-/** Triangles (position + normale) d'une même couleur ; la matière est plaquée en coordonnées du monde. */
-class MeshBatch(val color: Int, val data: FloatArray, val tex: String? = null, val texScale: Float = 1f, val alpha: Float = 1f) {
+/**
+ * Triangles (position + normale) d'une même couleur ; la matière est plaquée en coordonnées du monde.
+ * fx : effet en mode cinéma (1 = surface de l'eau animée, 2 = reflets de lumière au fond d'une piscine).
+ */
+class MeshBatch(val color: Int, val data: FloatArray, val tex: String? = null, val texScale: Float = 1f, val alpha: Float = 1f, val fx: Int = 0) {
     val vertexCount: Int get() = data.size / 6
 }
 
@@ -52,10 +55,28 @@ class SceneData(
     }
 }
 
+/** Réglages de construction de la scène. */
+class SceneOptions(
+    /** Piscine dont un équipement est surligné, et numéro de cet équipement. */
+    val poolZone: Long = -1L,
+    val poolEquip: Int = -1,
+    /** Les murs portent ombre (mode cinéma : taches de soleil par les fenêtres). */
+    val wallShadows: Boolean = false
+) {
+    companion object { val DEFAULT = SceneOptions() }
+}
+
 object SceneBuilder {
     private var counter = 0
     /** Marqueur « surface de mur » (jamais une vraie couleur : transparente). */
     private const val WALL = 0x00010203
+
+    /** Nouveau numéro de version (force le renvoi des sols à la carte graphique). */
+    fun nextVersion(): Int = ++counter
+
+    /** Même scène avec des surfaces en plus (carte d'ensoleillement…). */
+    fun withMeshes(s: SceneData, extra: List<MeshBatch>): SceneData =
+        SceneData(s.boxes, s.meshes + extra, nextVersion(), s.lights, s.models, s.lightColors)
 
     private fun box(cx: Float, cy: Float, cz: Float, angleDeg: Float, sx: Float, sy: Float, sz: Float): FloatArray {
         val m = FloatArray(16)
@@ -153,6 +174,8 @@ object SceneBuilder {
     }
 
     /** Zones d'extérieur : terrain, terrasses, piscines, pelouses, massifs, potagers, allées, bassins, dalles. */
+    private var opts = SceneOptions.DEFAULT
+
     private fun buildZones(p: Project, boxes: ArrayList<Box3>, meshes: ArrayList<MeshBatch>, lights: ArrayList<Float>, lightCols: ArrayList<Float>) {
         for (z in p.zones) {
             if (z.points.size < 3) continue
@@ -184,7 +207,7 @@ object SceneBuilder {
                     }
                     prism(z.points, 0f, maxOf(0.02f, z.height), col, tex, if (tex == "b:carrelage") 1.2f else 1.8f, meshes)
                 }
-                "piscine" -> PoolBuilder.build(z, boxes, meshes, lights, lightCols)
+                "piscine" -> PoolBuilder.build(z, boxes, meshes, lights, lightCols, if (z.id == opts.poolZone) opts.poolEquip else -1)
                 "pelouse" -> prism(z.points, 0f, 0.012f, if (z.material == "synthetique") 0xFF7DBA55.toInt() else 0xFF9CC07A.toInt(), "b:herbe", 1.6f, meshes, sides = false)
                 "massif", "potager" -> {
                     val pot = z.type == "potager"
@@ -234,7 +257,8 @@ object SceneBuilder {
     /**
      * Construit la scène. Les niveaux au-dessus du niveau actif sont masqués sauf si [allLevels].
      */
-    fun build(p: Project, wallsCut: Boolean, ceiling: Boolean, selectedFurniture: Long, showFixtures: Boolean = true, selectedFixture: Long = -1L, allLevels: Boolean = false): SceneData {
+    fun build(p: Project, wallsCut: Boolean, ceiling: Boolean, selectedFurniture: Long, showFixtures: Boolean = true, selectedFixture: Long = -1L, allLevels: Boolean = false, options: SceneOptions = SceneOptions.DEFAULT): SceneData {
+        opts = options
         val boxes = ArrayList<Box3>()
         val meshes = ArrayList<MeshBatch>()
         val lights = ArrayList<Float>()
@@ -339,7 +363,8 @@ object SceneBuilder {
                         box(c.x, y0 + (ya + yb) / 2f, c.y, ang, s1 - s0, yb - ya, t), fin.color, alpha, false,
                         tex = tex, texScale = fin.texScale,
                         size = if (tex != null) floatArrayOf(s1 - s0, yb - ya, t) else null,
-                        texOff = if (tex != null) floatArrayOf((s0 + s1) / 2f, y0 + (ya + yb) / 2f, 0f) else null
+                        texOff = if (tex != null) floatArrayOf((s0 + s1) / 2f, y0 + (ya + yb) / 2f, 0f) else null,
+                        shadow = opts.wallShadows && li == 0
                     ))
                 }
             }
@@ -367,6 +392,44 @@ object SceneBuilder {
                 cursor = max(cursor, s1)
             }
             piece(cursor, len + ext, 0f, cutH, WALL)
+        }
+
+        // Volets (côté extérieur des murs)
+        if (!wallsCut) for (o in openings) {
+            if (o.shutter.isEmpty()) continue
+            val w = walls.firstOrNull { it.id == o.wallId } ?: continue
+            val dir = w.dir
+            val c = w.a + (w.b - w.a) * o.t
+            val nrm = dir.perp()
+            fun inside(q: Vec2) = faces.any { Geo.pointInPolygon(q, it.points) }
+            val sideA = inside(c + nrm * (w.thickness / 2f + 0.3f))
+            val sideB = inside(c - nrm * (w.thickness / 2f + 0.3f))
+            if (sideA && sideB) continue
+            val n = if (sideA) nrm * -1f else nrm
+            val bottom = if (o.type == OpeningType.DOOR) 0f else o.sill
+            val top = bottom + o.height
+            val close = p.shutterClose.coerceIn(0f, 1f)
+            val ang = Geo.deg(atan2(dir.y, dir.x))
+            val off = w.thickness / 2f + 0.025f
+            if (o.shutter == "roulant") {
+                val k = c + n * (w.thickness / 2f + 0.09f)
+                boxes.add(Box3(box(k.x, y0 + top + 0.1f, k.y, ang, o.width + 0.1f, 0.2f, 0.18f), 0xFFD9D6D0.toInt(), 1f, false, shadow = opts.wallShadows))
+                val hA = (top - bottom) * close
+                if (hA > 0.01f) {
+                    val q = c + n * off
+                    boxes.add(Box3(box(q.x, y0 + top - hA / 2f, q.y, ang, o.width + 0.04f, hA, 0.025f), 0xFF8E949A.toInt(), 1f, false,
+                        tex = "b:lambris", texScale = 0.3f, size = floatArrayOf(o.width + 0.04f, hA, 0.025f), shadow = opts.wallShadows))
+                }
+            } else {
+                val phi = Math.toRadians(((1f - close) * 180f).toDouble())
+                for (side in intArrayOf(-1, 1)) {
+                    val hinge = c + dir * (side * o.width / 2f) + n * off
+                    val u = dir * (-side * kotlin.math.cos(phi).toFloat()) + n * kotlin.math.sin(phi).toFloat()
+                    val q = hinge + u * (o.width / 4f + 0.01f)
+                    val la = Geo.deg(atan2(u.y, u.x))
+                    boxes.add(Box3(box(q.x, y0 + (bottom + top) / 2f, q.y, la, o.width / 2f + 0.02f, top - bottom, 0.03f), 0xFFE8E2D6.toInt(), 1f, false, shadow = opts.wallShadows))
+                }
+            }
         }
 
         // Sols (et plafonds) de chaque pièce ; dalle et trémies pour les étages

@@ -285,6 +285,18 @@ class RoomInspirationActivity : Activity() {
         wallColor = look?.wall
         floorColor = look?.floor
         floorTex = look?.floorTexture
+        // pièce sans nom : le type de pièce reconnu par l'IA sur l'inspiration guide les meubles proposés
+        val f = face()
+        if (f != null && roomName == "Pièce" && RoomPlanner.furnitureIn(f.points, project.furniture).isEmpty()) {
+            val insps = when {
+                src == "all" -> project.inspirations.filter { it.analyzed }
+                src != null && src.startsWith("insp:") -> project.inspirations.filter { it.id == src.removePrefix("insp:") }
+                else -> emptyList()
+            }
+            com.ambroise.plan3d.model.AiStyle.roomRanking(com.ambroise.plan3d.model.AiStyle.mean(insps)).firstOrNull()?.takeIf { it.second >= 0.5f }?.let {
+                category = com.ambroise.plan3d.model.AiStyle.categoryOf[it.first] ?: category
+            }
+        }
         rebuildPieces()
         buildPanel()
         refreshPreview()
@@ -960,6 +972,8 @@ class RoomInspirationActivity : Activity() {
             return
         }
         val f = face() ?: return
+        // version « avant », pour comparer dans le mode cinéma
+        try { store.saveSnapshot(project) } catch (_: Exception) {}
         store.save(project.also { applyTo(it) })
         // les modèles faits d'après une photo rejoignent « Mes meubles »
         for (p in pieces) {

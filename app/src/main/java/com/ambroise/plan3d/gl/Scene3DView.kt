@@ -93,11 +93,22 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
         renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
     }
 
+    /** Piscine sélectionnée (pour placer ses équipements). */
+    private fun selectedPool() = (state.selection as? Selection.ZoneSel)?.let { s -> state.project.zones.firstOrNull { it.id == s.id && it.type == "piscine" } }
+
+    /** Placement des équipements de la piscine sélectionnée directement en 3D. */
+    val poolTouch = PoolEquipTouch({ selectedPool() }, { x, y -> ray(x, y) }, { final ->
+        if (final) state.changed() else rebuild()
+    }, { state.checkpoint() })
+    private var poolGesture = false
+
     fun rebuild() {
         val sel = state.selection
         val selId = if (sel is Selection.Furn) sel.id else -1L
         val fxSel = (sel as? Selection.FixtureSel)?.id ?: -1L
-        renderer.scene = SceneBuilder.build(state.project, wallsCut, cam.mode == Camera3D.Mode.WALK, selId, state.showFixtures, fxSel, allLevels)
+        val pool = if (poolTouch.tool != null) selectedPool() else null
+        renderer.scene = SceneBuilder.build(state.project, wallsCut, cam.mode == Camera3D.Mode.WALK, selId, state.showFixtures, fxSel, allLevels,
+            SceneOptions(poolZone = pool?.id ?: -1L, poolEquip = if (pool != null) poolTouch.selected else -1))
         val pr = state.project
         if (pr.exterior || pr.zones.isNotEmpty()) {
             val sun = com.ambroise.plan3d.model.Outdoor.sun(pr.latitude, pr.longitude, pr.sunMonth, 21, pr.sunHour)
@@ -144,27 +155,7 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
 
     // ------------------------------------------------------------------ lancer de rayon
 
-    private fun ray(sx: Float, sy: Float): Pair<FloatArray, FloatArray> {
-        val view = FloatArray(16)
-        val proj = FloatArray(16)
-        val vp = FloatArray(16)
-        val inv = FloatArray(16)
-        cam.view(view)
-        cam.proj(proj, width.coerceAtLeast(1).toFloat() / height.coerceAtLeast(1).toFloat())
-        Matrix.multiplyMM(vp, 0, proj, 0, view, 0)
-        Matrix.invertM(inv, 0, vp, 0)
-        val nx = 2f * sx / width.coerceAtLeast(1) - 1f
-        val ny = 1f - 2f * sy / height.coerceAtLeast(1)
-        val n = FloatArray(4)
-        val f = FloatArray(4)
-        Matrix.multiplyMV(n, 0, inv, 0, floatArrayOf(nx, ny, -1f, 1f), 0)
-        Matrix.multiplyMV(f, 0, inv, 0, floatArrayOf(nx, ny, 1f, 1f), 0)
-        val o = floatArrayOf(n[0] / n[3], n[1] / n[3], n[2] / n[3])
-        val e = floatArrayOf(f[0] / f[3], f[1] / f[3], f[2] / f[3])
-        val d = floatArrayOf(e[0] - o[0], e[1] - o[1], e[2] - o[2])
-        val l = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).coerceAtLeast(1e-6f)
-        return Pair(o, floatArrayOf(d[0] / l, d[1] / l, d[2] / l))
-    }
+    private fun ray(sx: Float, sy: Float): Pair<FloatArray, FloatArray> = cam.ray(sx, sy, width, height)
 
     /** Intersection rayon / boîte orientée du meuble. Renvoie la distance ou -1. */
     private fun hitFurniture(f: Furniture, o: FloatArray, d: FloatArray): Float {
@@ -219,6 +210,8 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                poolGesture = poolTouch.tool != null && poolTouch.down(e.x, e.y)
+                if (poolGesture) { g = G.DONE; return true }
                 g = G.ONE
                 downX = e.x; downY = e.y; lastX = e.x; lastY = e.y
                 moved = false
@@ -235,6 +228,7 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
                 }
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                if (poolGesture) { poolTouch.up(); poolGesture = false }
                 if (e.pointerCount >= 2) {
                     g = G.TWO
                     dragFurn = null
@@ -244,6 +238,7 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                if (poolGesture) { poolTouch.move(e.x, e.y); return true }
                 if (g == G.ONE) {
                     val dx = e.x - lastX
                     val dy = e.y - lastY
@@ -306,6 +301,7 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
                 if (g == G.TWO) g = G.DONE
             }
             MotionEvent.ACTION_UP -> {
+                if (poolGesture) { poolTouch.up(); poolGesture = false; g = G.NONE; return true }
                 if (g == G.ONE && !moved) {
                     val f = pickedOnDown
                     state.select(if (f != null) Selection.Furn(f.id) else Selection.None)
@@ -314,6 +310,7 @@ class Scene3DView(context: Context, private val state: EditorState) : GLSurfaceV
                 dragFurn = null
             }
             MotionEvent.ACTION_CANCEL -> {
+                if (poolGesture) { poolTouch.up(); poolGesture = false }
                 g = G.NONE
                 dragFurn = null
             }

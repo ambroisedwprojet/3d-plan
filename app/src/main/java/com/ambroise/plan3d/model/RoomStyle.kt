@@ -102,8 +102,12 @@ object RoomLooks {
         val textiles = ColorTools.accents(cols).ifEmpty { cols.toList() }
         val metal = cols.filter { ColorTools.hsl(it)[2] < 0.3f }.minByOrNull { ColorTools.hsl(it)[2] }
         val floor = wood?.let { ColorTools.nearest(it, FurnitureCatalog.floorColors) }
-        val style = label ?: ColorTools.styles(cols, ws, tags).firstOrNull()?.label ?: "Inspiration"
-        return Look(style, wall, floor, floorTextureFor(tags, wood), wood, textiles, metal, cols, items(insps), tags)
+        // style reconnu par le modèle entraîné s'il est assez sûr, sinon déduit des couleurs
+        val aiTop = AiStyle.styleRanking(AiStyle.mean(insps)).firstOrNull()?.takeIf { it.second >= 0.35f }
+        val style = label ?: aiTop?.let { AiStyle.styleLabel(it.first) } ?: ColorTools.styles(cols, ws, tags).firstOrNull()?.label ?: "Inspiration"
+        val floorTex = floorTextureFor(tags, wood) ?: if (aiTop?.first == "industrial") "b:beton" else null
+        return Look(style, wall, floor, if (aiTop?.first == "industrial" && tags.none { it.contains("bois") || it.contains("parquet") }) "b:beton" else floorTex,
+            wood, textiles, metal, cols, items(insps), tags)
     }
 
     private val presetFloors = mapOf(

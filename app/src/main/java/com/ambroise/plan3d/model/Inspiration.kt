@@ -13,8 +13,50 @@ class Inspiration(
     var tags: List<String> = emptyList(),
     var items: List<DetectedItem> = emptyList(),
     var analyzed: Boolean = false,
-    val added: Long = System.currentTimeMillis()
+    val added: Long = System.currentTimeMillis(),
+    /** Probabilités du modèle entraîné : 5 styles puis 4 types de pièce (voir AiStyle), ou null. */
+    var ai: FloatArray? = null
 )
+
+/**
+ * Lecture du modèle de style entraîné sur 4 000 photos d'intérieur (Pinterest) :
+ * styles bohème, industriel, minimaliste, contemporain, scandinave ; salle de bain, chambre, cuisine, salon.
+ */
+object AiStyle {
+    val styles = listOf("boho", "industrial", "minimalist", "modern", "scandinavian")
+    val rooms = listOf("bathroom", "bedroom", "kitchen", "living_room")
+    private val styleLabels = mapOf("boho" to "Bohème", "industrial" to "Industriel", "minimalist" to "Minimaliste", "modern" to "Contemporain", "scandinavian" to "Scandinave")
+    private val roomLabels = mapOf("bathroom" to "salle de bain", "bedroom" to "chambre", "kitchen" to "cuisine", "living_room" to "salon")
+    /** Style tout prêt le plus proche (pour les couleurs et le sol). */
+    val presetOf = mapOf("boho" to "boheme", "industrial" to "industriel", "minimalist" to "minimaliste", "scandinavian" to "scandinave", "modern" to "minimaliste")
+    /** Type de pièce du planificateur. */
+    val categoryOf = mapOf("bathroom" to "sdb", "bedroom" to "chambre", "kitchen" to "cuisine", "living_room" to "salon")
+
+    fun styleLabel(id: String) = styleLabels[id] ?: id
+    fun roomLabel(id: String) = roomLabels[id] ?: id
+
+    /** Styles triés (identifiant, probabilité). */
+    fun styleRanking(ai: FloatArray?): List<Pair<String, Float>> =
+        if (ai == null || ai.size < 9) emptyList() else styles.indices.map { styles[it] to ai[it] }.sortedByDescending { it.second }
+
+    fun roomRanking(ai: FloatArray?): List<Pair<String, Float>> =
+        if (ai == null || ai.size < 9) emptyList() else rooms.indices.map { rooms[it] to ai[5 + it] }.sortedByDescending { it.second }
+
+    /** Moyenne des probabilités de plusieurs inspirations (null s'il n'y en a aucune). */
+    fun mean(list: List<Inspiration>): FloatArray? {
+        val xs = list.mapNotNull { it.ai }.filter { it.size >= 9 }
+        if (xs.isEmpty()) return null
+        return FloatArray(9) { k -> xs.sumOf { it[k].toDouble() }.toFloat() / xs.size }
+    }
+
+    /** « Scandinave 58 % · Minimaliste 21 % ». */
+    fun describe(ai: FloatArray?): String? {
+        val r = styleRanking(ai)
+        if (r.isEmpty()) return null
+        val top = r.take(2).filter { it.second >= 0.12f }
+        return top.joinToString(" · ") { "${styleLabel(it.first)} ${(it.second * 100).toInt()} %" }
+    }
+}
 
 /** Style tout prêt : couleurs des murs, du sol, des meubles en bois et des textiles. */
 class StylePreset(

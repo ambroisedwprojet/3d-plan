@@ -38,6 +38,7 @@ class PoolDesignerActivity : Activity() {
     private lateinit var project: Project
     private lateinit var zone: Zone
     private lateinit var preview: ScenePreviewView
+    private lateinit var equip: com.ambroise.plan3d.gl.PoolEquipTouch
     private lateinit var panel: LinearLayout
     private lateinit var summary: android.widget.TextView
     private lateinit var nightBtn: Button
@@ -69,6 +70,12 @@ class PoolDesignerActivity : Activity() {
         val left = FrameLayout(this)
         preview = ScenePreviewView(this)
         left.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        equip = com.ambroise.plan3d.gl.PoolEquipTouch({ zone }, { x, y -> preview.ray(x, y) }, { final ->
+            dirty = true
+            rebuildScene()
+            if (final) buildPanel()
+        })
+        preview.equipTouch = equip
         val ctrl = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(6), dp(6), dp(6), dp(6))
@@ -124,7 +131,8 @@ class PoolDesignerActivity : Activity() {
 
     private fun rebuildScene() {
         val s = Outdoor.sun(project.latitude, project.longitude, project.sunMonth, 21, project.sunHour)
-        preview.show(SceneBuilder.build(project, false, false, -1L, true, -1L, false), Outdoor.sunDirection(project.north, s[0], max(15f, s[1])))
+        val opts = com.ambroise.plan3d.gl.SceneOptions(poolZone = zone.id, poolEquip = if (::equip.isInitialized && equip.tool != null) equip.selected else -1)
+        preview.show(SceneBuilder.build(project, false, false, -1L, true, -1L, false, opts), Outdoor.sunDirection(project.north, s[0], max(15f, s[1])))
         val v = Pool.volume(zone)
         val total = Pool.budget(zone).sumOf { it.second.toDouble() }.toFloat()
         summary.text = "${Geo.area(zone.area)} · ${f1(v)} m³ (${String.format(Locale.FRANCE, "%,d", (v * 1000).toInt())} L)\n" +
@@ -158,10 +166,22 @@ class PoolDesignerActivity : Activity() {
         }
     }
 
+    /** Équipements placés à la main : les réglages « jets » et « éclairage » ajoutent ou retirent les leurs. */
+    private fun syncEquip(type: String, wanted: Boolean) {
+        if (!Pool.customEquipment(zone)) return
+        val list = Pool.equipment(zone)
+        val has = list.any { it.type == type }
+        if (wanted && !has) list.addAll(Pool.autoEquipment(zone).filter { it.type == type })
+        else if (!wanted) list.removeAll { it.type == type }
+        Pool.setEquipment(zone, list)
+    }
+
     private fun toggle(label: String, key: String) {
         val on = Pool.b(zone, key)
         add(Ui.button(this, (if (on) "✓  " else "＋  ") + label, if (on) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
-            Pool.set(zone, key, !on); changed(false)
+            Pool.set(zone, key, !on)
+            if (key == "jets") syncEquip("jet", !on)
+            changed(false)
         }.apply { textSize = 13f; gravity = Gravity.START or Gravity.CENTER_VERTICAL }, 6)
     }
 
@@ -264,8 +284,41 @@ class PoolDesignerActivity : Activity() {
         choices(Pool.cascades, Pool.s(z, "cascade", "aucune")) { Pool.set(z, "cascade", it); changed(false) }
 
         add(Ui.section(this, "11 · Éclairage"))
-        choices(Pool.eclairages, Pool.s(z, "eclairage", "blanc"), 2) { Pool.set(z, "eclairage", it); changed(false) }
-        if (Pool.s(z, "eclairage", "blanc") != "aucun") add(Ui.text(this, "${Pool.lightCount(z)} projecteur(s). Passe en vue 🌙 Nuit pour voir l'effet.", 12.5f, Palette.TEXT_SOFT), 4)
+        choices(Pool.eclairages, Pool.s(z, "eclairage", "blanc"), 2) { Pool.set(z, "eclairage", it); syncEquip("projecteur", it != "aucun"); changed(false) }
+        if (Pool.s(z, "eclairage", "blanc") != "aucun") add(Ui.text(this, "${Pool.equipment(z).count { it.type == "projecteur" }} projecteur(s). Passe en vue 🌙 Nuit pour voir l'effet.", 12.5f, Palette.TEXT_SOFT), 4)
+
+        add(Ui.section(this, "💦 Équipements à placer dans l'aperçu 3D"))
+        val tool = equip.tool
+        add(Ui.text(this, if (tool == null) "Choisis un équipement, puis touche une paroi ou le fond du bassin dans l'aperçu. Glisse un équipement pour le déplacer (à la bonne profondeur)."
+            else when (tool) {
+                com.ambroise.plan3d.gl.PoolEquipTouch.MOVE -> "Glisse un équipement dans l'aperçu pour le déplacer."
+                com.ambroise.plan3d.gl.PoolEquipTouch.DELETE -> "Touche un équipement dans l'aperçu pour le retirer."
+                else -> "${Pool.equipType(tool).label} : touche la paroi ou le fond — ${Pool.equipType(tool).hint}."
+            }, 12.5f, Palette.TEXT_SOFT), 0)
+        fun pick(t: String) {
+            equip.tool = if (equip.tool == t) null else t
+            equip.clearSelection()
+            rebuildScene()
+            buildPanel()
+        }
+        val chips = Pool.equipTypes.map { t ->
+            Ui.button(this, "${t.emoji} ${t.label}", if (tool == t.id) Ui.Style.CHIP_ON else Ui.Style.CHIP) { pick(t.id) }.apply { textSize = 12.5f }
+        } + listOf(
+            Ui.button(this, "✋ Déplacer", if (tool == com.ambroise.plan3d.gl.PoolEquipTouch.MOVE) Ui.Style.CHIP_ON else Ui.Style.CHIP) { pick(com.ambroise.plan3d.gl.PoolEquipTouch.MOVE) }.apply { textSize = 12.5f },
+            Ui.button(this, "🗑 Retirer", if (tool == com.ambroise.plan3d.gl.PoolEquipTouch.DELETE) Ui.Style.CHIP_ON else Ui.Style.CHIP) { pick(com.ambroise.plan3d.gl.PoolEquipTouch.DELETE) }.apply { textSize = 12.5f }
+        )
+        for (row in chips.chunked(3)) {
+            val bs = row.toMutableList()
+            while (bs.size < 3) bs.add(Ui.button(this, "", Ui.Style.CHIP) {}.apply { visibility = View.INVISIBLE })
+            panel.addView(Ui.buttonRow(this, *bs.toTypedArray()), Ui.lp(-1, -2).apply { topMargin = dp(6) })
+        }
+        val eq = Pool.equipment(z)
+        val counts = Pool.equipTypes.mapNotNull { t -> eq.count { it.type == t.id }.takeIf { it > 0 }?.let { "${t.emoji} ${t.label.lowercase()} × $it" } }
+        add(Ui.text(this, (if (Pool.customEquipment(z)) "Placés à la main : " else "Disposition automatique : ") + counts.joinToString(" · ").ifEmpty { "aucun" }, 13f, Palette.TEXT), 6)
+        for (a in Pool.equipmentAdvice(z)) add(Ui.text(this, a, 12.5f, Palette.TEXT_SOFT), 2)
+        if (Pool.customEquipment(z)) add(Ui.button(this, "↺  Revenir à la disposition automatique", Ui.Style.CHIP) {
+            Pool.resetEquipment(z); equip.clearSelection(); changed(false)
+        }.apply { textSize = 13f }, 6)
 
         add(Ui.section(this, "12 · Couverture et sécurité"))
         choices(Pool.couvertures, Pool.s(z, "couverture", "aucune")) { Pool.set(z, "couverture", it); if (it == "aucune") Pool.set(z, "couverture_fermee", false); changed(false) }

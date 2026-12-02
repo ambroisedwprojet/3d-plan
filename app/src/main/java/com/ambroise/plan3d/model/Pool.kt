@@ -295,9 +295,19 @@ object Pool {
         when (s(z, "cascade", "aucune")) { "lame" -> out.add(Triple("Lame d'eau inox", 700f, "")); "rocher" -> out.add(Triple("Cascade rocher", 1200f, "")) }
         if (b(z, "nage_cc")) out.add(Triple("Nage à contre-courant", 1800f, ""))
         if (b(z, "spa")) out.add(Triple("Spa débordant", 7000f, ""))
-        if (b(z, "jets")) out.add(Triple("Jets de massage", 600f, ""))
-        val lights = lightCount(z)
-        if (s(z, "eclairage", "blanc") != "aucun") out.add(Triple("Projecteurs LED × $lights", lights * if (s(z, "eclairage", "blanc") == "couleur") 320f else 220f, ""))
+        val eq = equipment(z)
+        val jets = eq.count { it.type == "jet" }
+        if (jets > 0) out.add(Triple("Jets de massage × $jets", jets * 220f, ""))
+        val lights = eq.count { it.type == "projecteur" }
+        if (lights > 0) out.add(Triple("Projecteurs LED × $lights", lights * if (s(z, "eclairage", "blanc") == "couleur") 320f else 220f, ""))
+        val bulles = eq.count { it.type == "bulles" }
+        if (bulles > 0) out.add(Triple("Bulles au sol × $bulles", bulles * 450f, ""))
+        if (customEquipment(z)) {
+            for (t in listOf("skimmer", "refoulement", "prise_balai", "bonde")) {
+                val n = eq.count { it.type == t }
+                if (n > 0) out.add(Triple("${equipType(t).label} × $n", n * equipType(t).price, ""))
+            }
+        }
         when (s(z, "couverture", "aucune")) {
             "bache" -> out.add(Triple("Bâche à barres", a * 25f, "")); "volet" -> out.add(Triple("Volet roulant", 6000f + a * 120f, ""))
             "abri_bas" -> out.add(Triple("Abri bas télescopique", 6000f + a * 180f, "")); "abri_haut" -> out.add(Triple("Abri haut", 15000f + a * 400f, ""))
@@ -330,8 +340,205 @@ object Pool {
         if (implantation(z) == "enterree" || implantation(z) == "semi") out.add("🔒 Sécurité choisie : ${securites.firstOrNull { it.id == s(z, "securite", "alarme") }?.label?.lowercase()}. Le dispositif doit être conforme à sa norme (barrière NF P90-306, alarme NF P90-307, couverture NF P90-308, abri NF P90-309).")
         if (s(z, "toboggan", "aucun") != "aucun") out.add("⚠️ Toboggan : vérifie la profondeur d'eau minimale demandée par le fabricant à l'arrivée (ici ${f1(pmax(z))} m au plus profond).")
         if (b(z, "plongeoir")) out.add("⚠️ Plongeoir : vérifie la profondeur et la longueur de fosse demandées par le fabricant (ici ${f1(pmax(z))} m au plus profond).")
+        out.addAll(equipmentAdvice(z))
         return out
     }
 
     private fun f1(v: Float) = String.format(Locale.FRANCE, "%.1f", v)
+
+    // ------------------------------------------------------------------ équipements placés à la main
+
+    /** Type d'équipement : profondeur conseillée (sous la margelle), sur la paroi ou au fond, prix indicatif. */
+    class EquipType(
+        val id: String, val label: String, val emoji: String, val depth: Float, val floor: Boolean, val price: Float,
+        val minDepth: Float, val maxDepth: Float, val hint: String
+    )
+
+    val equipTypes = listOf(
+        EquipType("jet", "Jet de massage", "💆", 0.72f, false, 220f, 0.35f, 1.3f, "à hauteur du dos ou des jambes"),
+        EquipType("refoulement", "Buse de refoulement", "↩️", 0.45f, false, 60f, 0.25f, 0.9f, "renvoie l'eau filtrée, environ 30 cm sous la surface"),
+        EquipType("projecteur", "Projecteur LED", "💡", 0.6f, false, 250f, 0.35f, 1.1f, "généralement vers 60 cm sous la surface"),
+        EquipType("skimmer", "Skimmer", "🕳️", 0.12f, false, 180f, 0.12f, 0.12f, "à la ligne d'eau, aspire la surface"),
+        EquipType("prise_balai", "Prise balai", "🧹", 0.35f, false, 50f, 0.2f, 0.7f, "pour brancher le balai aspirateur"),
+        EquipType("bulles", "Bulles au sol", "🫧", 0f, true, 450f, 0f, 0f, "tapis de bulles sur le fond"),
+        EquipType("bonde", "Bonde de fond", "⚫", 0f, true, 150f, 0f, 0f, "au point le plus bas")
+    )
+
+    fun equipType(id: String): EquipType = equipTypes.firstOrNull { it.id == id } ?: equipTypes[0]
+
+    /** Équipement dans le repère local de la piscine ; depth = profondeur sous la margelle (paroi) ou au fond. */
+    class Equip(var type: String, var x: Float, var y: Float, var depth: Float) {
+        fun copy() = Equip(type, x, y, depth)
+    }
+
+    /** Les équipements ont-ils été placés à la main ? (sinon disposition automatique) */
+    fun customEquipment(z: Zone): Boolean = z.props.containsKey("equip")
+
+    private fun parseEquip(v: String): ArrayList<Equip> {
+        val out = ArrayList<Equip>()
+        for (item in v.split(';')) {
+            val p = item.split(',')
+            if (p.size < 4) continue
+            val x = p[1].toFloatOrNull() ?: continue
+            val y = p[2].toFloatOrNull() ?: continue
+            val d = p[3].toFloatOrNull() ?: continue
+            out.add(Equip(p[0], x, y, d))
+        }
+        return out
+    }
+
+    fun setEquipment(z: Zone, list: List<Equip>) {
+        z.props["equip"] = list.joinToString(";") { String.format(Locale.ROOT, "%s,%.3f,%.3f,%.3f", it.type, it.x, it.y, it.depth) }
+    }
+
+    /** Retour à la disposition automatique. */
+    fun resetEquipment(z: Zone) { z.props.remove("equip") }
+
+    /** Équipements à dessiner et à compter : ceux placés à la main, sinon la disposition automatique. */
+    fun equipment(z: Zone): ArrayList<Equip> = z.props["equip"]?.let { parseEquip(it) } ?: autoEquipment(z)
+
+    /** Disposition automatique : skimmers d'un côté, buses de refoulement en face, jets, projecteurs, prise balai, bonde. */
+    fun autoEquipment(z: Zone): ArrayList<Equip> {
+        val out = ArrayList<Equip>()
+        val local = localPoints(z)
+        if (local.size < 3) return out
+        val minX = local.minOf { it.x }; val maxX = local.maxOf { it.x }
+        val minY = local.minOf { it.y }; val maxY = local.maxOf { it.y }
+        val shallowLeft = s(z, "sens", "gauche") == "gauche"
+        val deepX = if (shallowLeft) maxX else minX
+        val shallowX = if (shallowLeft) minX else maxX
+        val dirIn = if (shallowLeft) 1f else -1f
+        val midY = (minY + maxY) / 2f
+        val halfW = (maxY - minY) / 2f
+        fun onWall(x: Float, y: Float, type: String, depth: Float) {
+            val (q, _) = snapWall(local, x, y)
+            out.add(Equip(type, q.x, q.y, depth))
+        }
+        if (bord(z) == "skimmer") {
+            val n = max(1, kotlin.math.ceil(z.area / 25f).toInt()).coerceAtMost(4)
+            for (k in 0 until n) onWall(deepX, minY + (maxY - minY) * (k + 1f) / (n + 1f), "skimmer", 0.12f)
+            onWall(deepX - dirIn * min(1.0f, (maxX - minX) * 0.15f), minY, "prise_balai", 0.35f)
+        }
+        val nb = max(2, out.count { it.type == "skimmer" } + 1).coerceAtMost(5)
+        for (k in 0 until nb) onWall(shallowX, midY + halfW * 0.8f * ((k + 1f) / (nb + 1f) * 2f - 1f), "refoulement", 0.45f)
+        if (b(z, "jets")) for (k in 0 until 3) onWall((minX + maxX) / 2f + (k - 1) * 0.45f, maxY, "jet", 0.72f)
+        if (s(z, "eclairage", "blanc") != "aucun") {
+            val n = lightCount(z)
+            for (k in 0 until n) onWall(minX + (maxX - minX) * (k + 0.5f) / n, minY, "projecteur", 0.45f)
+        }
+        if (profil(z) != "plat" || z.area > 30f) out.add(Equip("bonde", deepX - dirIn * min(0.8f, (maxX - minX) * 0.1f), midY, 0f))
+        return out
+    }
+
+    /** Point de la paroi le plus proche de (x, y) (repère local) et normale vers l'intérieur. */
+    fun snapWall(local: List<Vec2>, x: Float, y: Float): Pair<Vec2, Vec2> {
+        val p = Vec2(x, y)
+        var best = local.first()
+        var bestD = Float.MAX_VALUE
+        var bestI = 0
+        for (i in local.indices) {
+            val a = local[i]
+            val b = local[(i + 1) % local.size]
+            val q = Geo.closestOnSegment(p, a, b)
+            val d = q.dist(p)
+            if (d < bestD) { bestD = d; best = q; bestI = i }
+        }
+        val a = local[bestI]
+        val b = local[(bestI + 1) % local.size]
+        var n = (b - a).normalized().perp()
+        if (!Geo.pointInPolygon(best + n * 0.05f, local)) n = n * -1f
+        return best to n
+    }
+
+    /** Profondeur du fond (sous la margelle) au point local (x, y). */
+    fun floorDepth(z: Zone, x: Float): Float {
+        val local = localPoints(z)
+        if (local.isEmpty()) return pmax(z)
+        return depthAt(z, x, local.minOf { it.x }, local.maxOf { it.x })
+    }
+
+    /** Remet un équipement à une position valable (sur la paroi, à une profondeur permise ; au fond, dans le bassin). */
+    fun clampEquip(z: Zone, e: Equip) {
+        val local = localPoints(z)
+        if (local.size < 3) return
+        val t = equipType(e.type)
+        if (t.floor) {
+            val p = Vec2(e.x, e.y)
+            if (!Geo.pointInPolygon(p, local)) {
+                val (q, n) = snapWall(local, e.x, e.y)
+                val toC = (Geo.centroid(local) - q).normalized()
+                var r = q + n * 0.25f + toC * 0.25f
+                if (!Geo.pointInPolygon(r, local)) r = Geo.centroid(local)
+                e.x = r.x; e.y = r.y
+            }
+            e.depth = floorDepth(z, e.x)
+        } else {
+            val (q, _) = snapWall(local, e.x, e.y)
+            e.x = q.x; e.y = q.y
+            val maxD = min(t.maxDepth, floorDepth(z, e.x) - 0.12f).coerceAtLeast(t.minDepth)
+            e.depth = e.depth.coerceIn(t.minDepth, maxD)
+        }
+    }
+
+    /** Point touché dans le bassin : position locale, profondeur sous la margelle, au fond ou sur une paroi. */
+    class PoolHit(val x: Float, val y: Float, val depth: Float, val floor: Boolean)
+
+    /** Rayon (origine o, direction d, en coordonnées du monde) → point touché sur les parois ou le fond. */
+    fun pick(z: Zone, o: FloatArray, d: FloatArray): PoolHit? {
+        val local = localPoints(z)
+        if (local.size < 3 || d[1] > -1e-4f) return null
+        val top = topY(z)
+        val t0 = (top - o[1]) / d[1]
+        if (t0 < 0f) return null
+        val p0 = toLocal(z, Vec2(o[0] + d[0] * t0, o[2] + d[2] * t0))
+        if (!Geo.pointInPolygon(p0, local)) {
+            // juste au bord : on accroche la paroi en haut
+            val (q, _) = snapWall(local, p0.x, p0.y)
+            return if (q.dist(p0) < 0.35f) PoolHit(q.x, q.y, 0.12f, false) else null
+        }
+        val minX = local.minOf { it.x }; val maxX = local.maxOf { it.x }
+        val step = 0.02f
+        var t = t0
+        for (i in 0 until 4000) {
+            t += step
+            val wx = o[0] + d[0] * t; val wy = o[1] + d[1] * t; val wz = o[2] + d[2] * t
+            val q = toLocal(z, Vec2(wx, wz))
+            val dep = top - wy
+            if (!Geo.pointInPolygon(q, local)) {
+                val (s0, _) = snapWall(local, q.x, q.y)
+                return PoolHit(s0.x, s0.y, dep.coerceAtLeast(0.05f), false)
+            }
+            val fd = depthAt(z, q.x, minX, maxX)
+            if (dep >= fd) return PoolHit(q.x, q.y, fd, true)
+        }
+        return null
+    }
+
+    /** Position 3D (monde) d'un équipement et normale de la paroi (vers l'eau), pour le dessin et la sélection. */
+    fun equipWorld(z: Zone, e: Equip): FloatArray {
+        val q = localToPlan(z, Vec2(e.x, e.y))
+        return floatArrayOf(q.x, topY(z) - e.depth, q.y)
+    }
+
+    /** Conseils sur la disposition des équipements. */
+    fun equipmentAdvice(z: Zone): List<String> {
+        val list = equipment(z)
+        val out = ArrayList<String>()
+        val sk = list.filter { it.type == "skimmer" }
+        val ref = list.filter { it.type == "refoulement" }
+        if (bord(z) == "skimmer") {
+            val need = max(1, kotlin.math.ceil(z.area / 25f).toInt())
+            if (sk.size < need) out.add("🕳️ ${sk.size} skimmer(s) pour ${f1(z.area)} m² : on en compte souvent un pour 25 m² environ.")
+        }
+        if (ref.isEmpty()) out.add("↩️ Aucune buse de refoulement : l'eau filtrée doit pouvoir revenir dans le bassin.")
+        for (r in ref) for (k in sk) if (Vec2(r.x, r.y).dist(Vec2(k.x, k.y)) < 1.5f) {
+            out.add("↩️ Une buse de refoulement est à moins de 1,5 m d'un skimmer : on les place plutôt face à face pour bien brasser l'eau.")
+            break
+        }
+        for (j in list.filter { it.type == "jet" }) for (k in sk) if (Vec2(j.x, j.y).dist(Vec2(k.x, k.y)) < 1f) {
+            out.add("💆 Un jet est tout près d'un skimmer : il risque de gêner l'aspiration de surface.")
+            break
+        }
+        return out.distinct()
+    }
 }

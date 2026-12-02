@@ -126,6 +126,8 @@ object InspirationAnalyzer {
             insp.weights = ws
             insp.tags = tags.toList()
             insp.items = items.values.sortedByDescending { it.confidence }
+            // 5. Style et type de pièce : modèle entraîné sur des photos d'intérieur
+            StyleNet.classify(ctx, bmp)?.let { insp.ai = it }
             insp.analyzed = true
             return true
         } catch (e: Exception) {

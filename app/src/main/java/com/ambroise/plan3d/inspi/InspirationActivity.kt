@@ -34,6 +34,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.ambroise.plan3d.editor.EditorState
 import com.ambroise.plan3d.model.Bounds
+import com.ambroise.plan3d.model.AiStyle
 import com.ambroise.plan3d.model.ColorTools
 import com.ambroise.plan3d.model.DetectedItem
 import com.ambroise.plan3d.model.FurnitureCatalog
@@ -267,9 +268,11 @@ class InspirationActivity : Activity() {
                 strip.addView(View(this).apply { setBackgroundColor(col) }, Ui.lp(0, dp(16), maxOf(0.04f, insp.weights.getOrElse(i) { 0.1f })))
             }
             c.addView(strip, Ui.lp(-1, dp(16)).apply { topMargin = dp(8) })
-            val style = ColorTools.styles(insp.palette, insp.weights, insp.tags).first()
+            val aiTop = AiStyle.styleRanking(insp.ai).firstOrNull()
+            val styleLabel = if (aiTop != null) "🤖 ${AiStyle.styleLabel(aiTop.first)} ${(aiTop.second * 100).toInt()} %" else ColorTools.styles(insp.palette, insp.weights, insp.tags).first().label
+            val room = AiStyle.roomRanking(insp.ai).firstOrNull()?.takeIf { it.second >= 0.5f }?.let { " · ${AiStyle.roomLabel(it.first)}" } ?: ""
             val emojis = insp.items.take(6).joinToString(" ") { FurnitureCatalog.byId(it.type).emoji }
-            c.addView(Ui.text(this, style.label + if (emojis.isNotEmpty()) "   $emojis" else "", 14f, Palette.TEXT, true).apply {
+            c.addView(Ui.text(this, styleLabel + room + if (emojis.isNotEmpty()) "   $emojis" else "", 14f, Palette.TEXT, true).apply {
                 setPadding(dp(2), dp(8), dp(2), 0)
             })
         } else {
@@ -292,6 +295,12 @@ class InspirationActivity : Activity() {
         if (cols.isEmpty()) {
             add(Ui.tip(this, "Ajoute des images : l'appli en déduit le style, la palette, les matières et une liste d'achats."), 0)
         } else {
+            val ai = AiStyle.mean(project.inspirations.filter { it.analyzed })
+            if (ai != null) {
+                add(Ui.text(this, "🤖 Style reconnu par l'IA (entraînée sur 4 000 photos d'intérieur)", 13f, Palette.TEXT_SOFT, true), 4)
+                for ((id, pr) in AiStyle.styleRanking(ai).take(3)) add(styleBar(AiStyle.styleLabel(id), pr), 4)
+                add(Ui.text(this, "D'après les couleurs", 13f, Palette.TEXT_SOFT, true), 12)
+            }
             val styles = ColorTools.styles(cols, ws, tags).take(3)
             for (s in styles) add(styleBar(s.label, s.score), 4)
             if (tags.isNotEmpty()) {
@@ -540,11 +549,29 @@ class InspirationActivity : Activity() {
 
     private fun analyzePending() {
         val todo = project.inspirations.filter { !it.analyzed }
-        if (todo.isEmpty() || busy) return
+        if (todo.isEmpty()) { classifyMissing(); return }
+        if (busy) return
         busy = true
         setStatus("Analyse hors ligne : couleurs, style et meubles (${todo.size})…")
         Thread {
             for (insp in todo) InspirationAnalyzer.analyze(this, insp)
+            runOnUiThread {
+                store.save(project)
+                busy = false
+                setStatus(null)
+                refresh()
+            }
+        }.start()
+    }
+
+    /** Inspirations analysées avant l'arrivée du modèle de style : on les fait passer dedans. */
+    private fun classifyMissing() {
+        val todo = project.inspirations.filter { it.analyzed && it.ai == null }
+        if (todo.isEmpty() || busy) return
+        busy = true
+        setStatus("🤖 Reconnaissance du style (${todo.size})…")
+        Thread {
+            for (insp in todo) InspirationImporter.loadBitmap(this, insp, 600)?.let { b -> StyleNet.classify(this, b)?.let { insp.ai = it } }
             runOnUiThread {
                 store.save(project)
                 busy = false
