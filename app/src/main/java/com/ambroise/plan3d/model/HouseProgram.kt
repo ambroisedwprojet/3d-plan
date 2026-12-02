@@ -1,0 +1,211 @@
+package com.ambroise.plan3d.model
+
+import java.util.Locale
+import kotlin.math.sqrt
+
+/** Ce que doit contenir la maison générée, rangé par catégories : intérieur, home cinéma, extérieur, style. */
+class HouseProgram(
+    // ------------------------------------------------ intérieur
+    /** Surface habitable visée (m²), 0 = selon les pièces. */
+    var area: Float = 0f,
+    /** 1 = plain-pied, 2 = avec étage. */
+    var levels: Int = 1,
+    /** Nombre total de chambres (suite comprise). */
+    var bedrooms: Int = 3,
+    var suite: Boolean = true,
+    /** Salles de bain en plus de celle de la suite. */
+    var bathrooms: Int = 1,
+    var wc: Int = 1,
+    var openKitchen: Boolean = true,
+    var island: Boolean = false,
+    var office: Boolean = false,
+    var laundry: Boolean = true,
+    var garage: Boolean = false,
+    var doubleGarage: Boolean = false,
+    var playroom: Boolean = false,
+    // ------------------------------------------------ home cinéma
+    var cinema: Boolean = false,
+    /** Home cinéma dans le séjour plutôt que dans une pièce dédiée. */
+    var cinemaInLiving: Boolean = false,
+    var cinemaSeats: Int = 4,
+    var cinemaLayout: String = "5.1.2",
+    /** Diagonale d'écran (pouces), 0 = automatique. */
+    var cinemaScreen: Int = 0,
+    var cinemaBudget: String = "confort",
+    // ------------------------------------------------ extérieur
+    var plotW: Float = 0f,
+    var plotD: Float = 0f,
+    /** Orientation du jardin et du séjour : sud, sud-ouest, ouest, nord-ouest, nord, nord-est, est, sud-est. */
+    var garden: String = "sud",
+    var terrace: Boolean = true,
+    var pool: Boolean = false,
+    var poolW: Float = 8f,
+    var poolD: Float = 4f,
+    var lawn: Boolean = true,
+    var driveway: Boolean = true,
+    /** "", "haie" ou "cloture". */
+    var fence: String = "haie",
+    var shed: Boolean = false,
+    var carport: Boolean = false,
+    var vegetable: Boolean = false,
+    var trees: Boolean = true,
+    // ------------------------------------------------ style
+    /** Style d'intérieur (identifiant de StylePresets), "" = couleurs par défaut. */
+    var style: String = "",
+    var furnish: Boolean = true,
+    var name: String = ""
+) {
+    fun copy(): HouseProgram = HouseProgram(area, levels, bedrooms, suite, bathrooms, wc, openKitchen, island, office, laundry, garage, doubleGarage, playroom,
+        cinema, cinemaInLiving, cinemaSeats, cinemaLayout, cinemaScreen, cinemaBudget, plotW, plotD, garden, terrace, pool, poolW, poolD, lawn, driveway,
+        fence, shed, carport, vegetable, trees, style, furnish, name)
+
+    /** Résumé lisible, par catégorie. */
+    fun summary(): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        val inside = ArrayList<String>()
+        inside.add(if (levels >= 2) "avec étage" else "plain-pied")
+        if (area > 0f) inside.add("${area.toInt()} m²")
+        inside.add("$bedrooms chambre${if (bedrooms > 1) "s" else ""}" + if (suite && bedrooms > 0) " dont une suite" else "")
+        val baths = bathrooms + if (suite && bedrooms > 0) 1 else 0
+        inside.add("$baths salle${if (baths > 1) "s" else ""} d'eau")
+        if (wc > 0) inside.add("$wc WC")
+        inside.add(if (openKitchen) "cuisine ouverte" + (if (island) " avec îlot" else "") else "cuisine fermée")
+        if (office) inside.add("bureau")
+        if (laundry) inside.add("buanderie")
+        if (playroom) inside.add("salle de jeux")
+        if (garage) inside.add(if (doubleGarage) "garage double" else "garage")
+        out.add("🏠 Intérieur" to inside.joinToString(" · "))
+        if (cinema) out.add("🎬 Home cinéma" to (if (cinemaInLiving) "dans le séjour" else "pièce dédiée") + " · $cinemaSeats places · $cinemaLayout" +
+            (if (cinemaScreen > 0) " · écran $cinemaScreen\"" else "") + " · budget ${HomeCinema.budgets.firstOrNull { it.first == cinemaBudget }?.second?.lowercase(Locale.FRANCE) ?: cinemaBudget}")
+        val outside = ArrayList<String>()
+        outside.add(if (plotW > 0f) String.format(Locale.FRANCE, "terrain %.0f × %.0f m", plotW, plotD) else "terrain à la taille de la maison")
+        outside.add("jardin ${HousePrompt.toward(garden)}")
+        if (terrace) outside.add("terrasse")
+        if (pool) outside.add(String.format(Locale.FRANCE, "piscine %.0f × %.0f m", poolW, poolD))
+        if (lawn) outside.add("pelouse")
+        if (vegetable) outside.add("potager")
+        if (shed) outside.add("abri de jardin")
+        if (carport) outside.add("carport")
+        if (fence.isNotEmpty()) outside.add(if (fence == "haie") "haie autour" else "clôture")
+        out.add("🌳 Extérieur" to outside.joinToString(" · "))
+        out.add("🎨 Style" to (StylePresets.byId(style)?.label ?: "couleurs neutres") + if (furnish) " · meublée" else " · vide")
+        return out
+    }
+}
+
+/** Lecture d'une description libre (« maison plain-pied 130 m², 3 chambres… ») en programme, hors ligne. */
+object HousePrompt {
+
+    private val numbers = mapOf("un" to 1, "une" to 1, "deux" to 2, "trois" to 3, "quatre" to 4, "cinq" to 5, "six" to 6, "sept" to 7,
+        "huit" to 8, "neuf" to 9, "dix" to 10, "onze" to 11, "douze" to 12)
+    private const val NUM = "(\\d+|un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze)"
+    private const val DEC = "(\\d+(?:[.,]\\d+)?)"
+
+    private fun num(s: String): Int = s.toIntOrNull() ?: numbers[s] ?: 0
+    private fun dec(s: String): Float = s.replace(',', '.').toFloatOrNull() ?: 0f
+
+    val orientations = listOf("sud", "sud-ouest", "ouest", "nord-ouest", "nord", "nord-est", "est", "sud-est")
+
+    /** Cap (degrés, 0 = nord, sens horaire) d'une orientation. */
+    fun bearing(o: String): Float = when (o) {
+        "nord" -> 0f; "nord-est" -> 45f; "est" -> 90f; "sud-est" -> 135f; "sud" -> 180f; "sud-ouest" -> 225f; "ouest" -> 270f; "nord-ouest" -> 315f
+        else -> 180f
+    }
+
+    /** Analyse le texte ; renvoie le programme et la liste de ce qui a été compris. */
+    /** « au sud », « à l'est »… */
+    fun toward(o: String): String = if (o.startsWith("est") || o.startsWith("ouest")) "à l'$o" else "au $o"
+
+    fun parse(text: String, base: HouseProgram = HouseProgram()): Pair<HouseProgram, List<String>> {
+        val p = base.copy()
+        val got = ArrayList<String>()
+        var t = FurnitureCatalog.norm(text).replace('×', 'x').replace("’", "'").replace("m2", "m²")
+        t = " " + t.replace(Regex("\\s+"), " ") + " "
+        fun has(vararg k: String) = k.any { t.contains(it) }
+        /** « sans piscine », « pas de garage », « aucun bureau »… */
+        fun no(vararg k: String) = k.any { w -> Regex("\\b(?:sans|pas d[e']|aucune?|ni|non)\\s*(?:de |d'|la |le |les |l'|une |un |)\\s*" + Regex.escape(w.trim())).containsMatchIn(t) }
+        fun yes(vararg k: String) = has(*k) && !no(*k)
+        val used = ArrayList<IntRange>()
+
+        // terrain
+        Regex("terrain[^0-9]{0,14}$DEC\\s*m?\\s*(?:x|par|sur)\\s*$DEC").find(t)?.let { m ->
+            p.plotW = dec(m.groupValues[1]); p.plotD = dec(m.groupValues[2]); used.add(m.range)
+            got.add(String.format(Locale.FRANCE, "🌳 Terrain de %.0f × %.0f m", p.plotW, p.plotD))
+        } ?: Regex("terrain[^0-9]{0,14}(\\d{3,5})\\s*m").find(t)?.let { m ->
+            val a = dec(m.groupValues[1]); used.add(m.range)
+            p.plotW = sqrt(a / 1.5f); p.plotD = a / p.plotW
+            got.add("🌳 Terrain de ${a.toInt()} m²")
+        }
+        // piscine
+        if (no("piscine")) { p.pool = false; got.add("🚫 Pas de piscine") }
+        else if (has("piscine", "bassin de nage")) {
+            p.pool = true
+            Regex("piscine[^0-9]{0,14}$DEC\\s*m?\\s*(?:x|par|sur)\\s*$DEC").find(t)?.let { m ->
+                p.poolW = dec(m.groupValues[1]).coerceIn(2f, 25f); p.poolD = dec(m.groupValues[2]).coerceIn(2f, 12f); used.add(m.range)
+            }
+            got.add(String.format(Locale.FRANCE, "🏊 Piscine %.0f × %.0f m", p.poolW, p.poolD))
+        }
+        // surface habitable
+        Regex("$DEC\\s*(?:m²|metres? carres?)").findAll(t).firstOrNull { m ->
+            used.none { it.first <= m.range.first && m.range.last <= it.last } && !t.substring(maxOf(0, m.range.first - 16), m.range.first).contains("terrain")
+        }?.let { m -> p.area = dec(m.groupValues[1]).coerceIn(30f, 600f); got.add("📐 ${p.area.toInt()} m² habitables") }
+        // niveaux
+        if (has("plain-pied", "plain pied", "plainpied") || no("etage")) { p.levels = 1; got.add("🏠 Plain-pied") }
+        else if (has("etage", " r+1", "deux niveaux", "2 niveaux", "duplex")) { p.levels = 2; got.add("🏠 Avec étage") }
+        // type T4 / F5
+        Regex("\\b[tf]([2-8])\\b").find(t)?.let { m -> p.bedrooms = (m.groupValues[1].toInt() - 1).coerceAtLeast(1) }
+        Regex("$NUM\\s*chambres?").find(t)?.let { m -> p.bedrooms = num(m.groupValues[1]).coerceIn(0, 8) }
+        if (no("suite")) p.suite = false
+        else if (has("suite")) p.suite = true
+        if (p.bedrooms > 0) got.add("🛏️ ${p.bedrooms} chambre${if (p.bedrooms > 1) "s" else ""}" + if (p.suite) " dont une suite parentale" else "")
+        Regex("$NUM\\s*(?:salles? de bains?|sdb|salles? d'?eau|salles? de douche)").find(t)?.let { m ->
+            val n = num(m.groupValues[1]).coerceIn(0, 5)
+            p.bathrooms = (n - if (p.suite && p.bedrooms > 0) 1 else 0).coerceAtLeast(if (n > 0) 1 else 0)
+            got.add("🛁 $n salle${if (n > 1) "s" else ""} d'eau")
+        }
+        Regex("$NUM\\s*(?:wc|toilettes)").find(t)?.let { m -> p.wc = num(m.groupValues[1]).coerceIn(0, 3); got.add("🚽 ${p.wc} WC") }
+        // cuisine
+        if (has("cuisine fermee", "cuisine separee", "cuisine independante")) { p.openKitchen = false; got.add("🍳 Cuisine fermée") }
+        else if (has("cuisine ouverte", "cuisine americaine", "piece de vie")) { p.openKitchen = true; got.add("🍳 Cuisine ouverte") }
+        if (no("ilot")) p.island = false else if (has("ilot")) { p.island = true; p.openKitchen = true; got.add("🍳 Îlot central") }
+        // autres pièces
+        if (no("bureau")) p.office = false else if (has("bureau", "teletravail")) { p.office = true; got.add("💻 Bureau") }
+        if (no("buanderie", "cellier")) p.laundry = false else if (has("buanderie", "cellier", "lingerie")) { p.laundry = true; got.add("🧺 Buanderie") }
+        if (no("garage")) { p.garage = false; p.doubleGarage = false }
+        else if (has("garage double", "double garage", "2 voitures", "deux voitures")) { p.garage = true; p.doubleGarage = true; got.add("🚗 Garage double") }
+        else if (has("garage")) { p.garage = true; got.add("🚗 Garage") }
+        if (no("salle de jeux", "salle de jeu")) p.playroom = false else if (has("salle de jeux", "salle de jeu", "salle de sport")) { p.playroom = true; got.add("🧸 Salle de jeux") }
+        // home cinéma
+        if (no("home cinema", "home-cinema", "cinema")) p.cinema = false
+        else if (has("home cinema", "home-cinema", "homecinema", "salle de cinema", "salle de projection", " cinema ")) {
+            p.cinema = true
+            p.cinemaInLiving = Regex("cinema[^.,;]{0,25}(dans|au) (le )?(salon|sejour)").containsMatchIn(t)
+            Regex("$NUM\\s*(?:places|personnes|fauteuils|sieges|spectateurs)").find(t)?.let { m -> p.cinemaSeats = num(m.groupValues[1]).coerceIn(1, 14) }
+            Regex("\\b([2357])\\.1(\\.[24])?\\b").find(t)?.let { m -> p.cinemaLayout = m.value.let { if (it in HomeCinema.layouts) it else "5.1.2" } }
+            Regex("(\\d{2,3})\\s*(?:pouces|\")").find(t)?.let { m -> p.cinemaScreen = m.groupValues[1].toInt().coerceIn(55, 200) }
+            if (has("haut de gamme", "premium", "luxe")) p.cinemaBudget = "premium" else if (has("petit budget", "pas cher", "economique", "essentiel")) p.cinemaBudget = "essentiel"
+            got.add("🎬 Home cinéma " + (if (p.cinemaInLiving) "dans le séjour" else "dans une pièce dédiée") + " · ${p.cinemaSeats} places · ${p.cinemaLayout}" +
+                if (p.cinemaScreen > 0) " · écran ${p.cinemaScreen}\"" else "")
+        }
+        // extérieur
+        Regex("(?:sejour|salon|jardin|terrasse|baies?|oriente[e]?|exposition|expose[e]?|plein|face)\\s*(?:au |a l'|vers le |vers l'|plein |)\\s*(sud-ouest|sud ouest|sud-est|sud est|nord-ouest|nord ouest|nord-est|nord est|sud|nord|est|ouest)\\b").find(t)?.let { m ->
+            p.garden = m.groupValues[1].replace(' ', '-'); got.add("🧭 Séjour et jardin ${toward(p.garden)}")
+        }
+        if (no("terrasse")) p.terrace = false else if (has("terrasse")) { p.terrace = true; got.add("🪵 Terrasse") }
+        if (no("jardin", "pelouse")) p.lawn = false
+        if (no("potager")) p.vegetable = false else if (has("potager")) { p.vegetable = true; got.add("🥕 Potager") }
+        if (no("abri")) p.shed = false else if (has("abri")) { p.shed = true; got.add("🛖 Abri de jardin") }
+        if (no("carport")) p.carport = false else if (has("carport")) { p.carport = true; got.add("🚗 Carport") }
+        if (no("cloture", "haie")) p.fence = ""
+        else if (has("cloture", "grillage")) { p.fence = "cloture"; got.add("🚧 Clôture") } else if (has("haie")) { p.fence = "haie"; got.add("🌲 Haie") }
+        if (has("verger", "arbres fruitiers")) { p.trees = true; got.add("🍎 Arbres fruitiers") }
+        // style
+        val styles = listOf("scandinave" to "scandinave", "japandi" to "japandi", "industriel" to "industriel", "boheme" to "boheme", "minimaliste" to "minimaliste",
+            "contemporain" to "minimaliste", "moderne" to "minimaliste", "art deco" to "artdeco", "artdeco" to "artdeco", "mediterraneen" to "mediterraneen",
+            "haussmannien" to "haussmannien", "classique" to "haussmannien")
+        styles.firstOrNull { has(it.first) }?.let { (_, id) -> p.style = id; got.add("🎨 Style ${StylePresets.byId(id)?.label}") }
+        if (has("vide", "sans meubles", "non meublee")) p.furnish = false
+        if (p.suite && p.bedrooms == 0) p.suite = false
+        return p to got
+    }
+}

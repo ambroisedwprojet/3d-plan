@@ -56,6 +56,7 @@ class CinemaActivity : Activity(), SensorEventListener {
     companion object {
         const val EXTRA_PROJECT = "project"
         const val EXTRA_SEANCE = "seance"
+        const val EXTRA_TOUR = "visite"
     }
 
     private lateinit var store: ProjectStore
@@ -108,6 +109,22 @@ class CinemaActivity : Activity(), SensorEventListener {
     private var labelTick = 0
     private var seance = false
     private var seanceSeat = 0
+    // visite auto
+    private var tour: com.ambroise.plan3d.gl.Tour? = null
+    private var tourSeconds = 120f
+    private var tourDrone = false
+    private var tourVoice = true
+    private var tourMusic = true
+    private var tourDusk = true
+    private var tourChapter: com.ambroise.plan3d.gl.TourChapter? = null
+    private var tourTitleOn = false
+    private var tourScreen = false
+    private var tourHours = 17f to 21f
+    private lateinit var tourBox: LinearLayout
+    private lateinit var tourTitle: TextView
+    private lateinit var tourSub: TextView
+    private var tourAudio: com.ambroise.plan3d.audio.RoomAudio? = null
+    private fun audio(): com.ambroise.plan3d.audio.RoomAudio = tourAudio ?: com.ambroise.plan3d.audio.RoomAudio(this).also { tourAudio = it }
     private var beforeSeance: Triple<Float, String?, String>? = null
 
     private fun dp(v: Int) = Ui.dp(this, v)
@@ -129,6 +146,7 @@ class CinemaActivity : Activity(), SensorEventListener {
         fitFree()
         refreshControls()
         if (intent.getBooleanExtra(EXTRA_SEANCE, false)) main.post { toggleSeance(true) }
+        if (intent.getBooleanExtra(EXTRA_TOUR, false)) main.post { selectPath("auto") }
     }
 
     override fun onResume() {
@@ -139,8 +157,15 @@ class CinemaActivity : Activity(), SensorEventListener {
         if (path == "immersif") startSensor()
     }
 
+    override fun onDestroy() {
+        tourAudio?.release()
+        super.onDestroy()
+    }
+
     override fun onPause() {
         main.removeCallbacks(tick)
+        tourAudio?.stopLoop()
+        tourAudio?.silence()
         stopSensor()
         view.onPause()
         if (dirty) saveProject()
@@ -181,8 +206,9 @@ class CinemaActivity : Activity(), SensorEventListener {
                 val pl = plan
                 if (pl != null) {
                     t += dt
-                    if (t > pl.duration) t = 0f
+                    if (t > pl.duration) { if (path == "auto") { t = pl.duration; endTour() } else t = 0f }
                     applyShot(pl, t)
+                    if (path == "auto") tourUpdate()
                 }
             }
             updateLight()
@@ -215,7 +241,95 @@ class CinemaActivity : Activity(), SensorEventListener {
     // ================================================================== scène
 
     private fun sceneOf(p: Project): SceneData =
-        SceneBuilder.build(p, false, true, -1L, false, -1L, true, SceneOptions(wallShadows = true, screenOn = seance))
+        SceneBuilder.build(p, false, true, -1L, false, -1L, true, SceneOptions(wallShadows = true, screenOn = seance || tourScreen))
+
+    // ================================================================== visite auto
+
+    private fun startTour() {
+        val tr = com.ambroise.plan3d.gl.AutoTour.plan(project, tourDrone, tourSeconds)
+        if (tr == null) {
+            Ui.toast(this, "Il faut au moins une pièce ou un jardin pour la visite")
+            path = "libre"; plan = null; fitFree(); return
+        }
+        tour = tr
+        path = "auto"
+        plan = tr.plan
+        t = 0f
+        playing = true
+        timelapse = false
+        tourChapter = null
+        tourTitleOn = false
+        val golden = Sky.hourOf("doree", project.latitude, project.longitude, month)
+        val blue = Sky.hourOf("bleue", project.latitude, project.longitude, month)
+        tourHours = (golden - 1.3f) to (blue + 0.3f)
+        if (tourDusk) { hour = tourHours.first; moment = null }
+        audio().silence()
+        if (tourMusic) startMusic() else tourAudio?.stopLoop()
+        applyShot(tr.plan, 0f)
+        tourUpdate()
+    }
+
+    private var music: Pair<FloatArray, FloatArray>? = null
+
+    private fun startMusic() {
+        val m = music
+        if (m != null) { audio().playLoop(m.first, m.second, 22050, 0.32f); return }
+        Thread {
+            val gen = com.ambroise.plan3d.audio.AudioDsp.ambient(22050)
+            main.post {
+                music = gen
+                if (path == "auto" && playing && tourMusic) audio().playLoop(gen.first, gen.second, 22050, 0.32f)
+            }
+        }.start()
+    }
+
+    /** Titres, voix, lumière et écran allumé selon le chapitre en cours. */
+    private fun tourUpdate() {
+        val tr = tour ?: return
+        val dur = tr.plan.duration
+        if (tourDusk) { hour = tourHours.first + (tourHours.second - tourHours.first) * (t / dur).coerceIn(0f, 1f); moment = null }
+        val ch = tr.chapterAt(t)
+        if (ch !== tourChapter) {
+            tourChapter = ch
+            if (ch != null && ch.kind != "fin" && ch.title.isNotEmpty()) {
+                tourTitle.text = ch.title
+                tourSub.text = ch.subtitle
+                tourSub.visibility = if (ch.subtitle.isEmpty()) View.GONE else View.VISIBLE
+                tourBox.animate().cancel()
+                tourBox.alpha = 0f
+                tourBox.visibility = View.VISIBLE
+                tourBox.animate().alpha(1f).setDuration(600).start()
+                tourTitleOn = true
+                if (tourVoice && playing) audio().speak(ch.speech)
+            } else if (tourTitleOn) { tourBox.animate().alpha(0f).setDuration(500).start(); tourTitleOn = false }
+            val wantScreen = ch?.kind == "cinema"
+            if (wantScreen != tourScreen) { tourScreen = wantScreen; rebuildScene() }
+        }
+        if (ch != null && tourTitleOn && t > ch.t0 + min(4.5f, (ch.t1 - ch.t0) * 0.75f)) {
+            tourBox.animate().alpha(0f).setDuration(700).start()
+            tourTitleOn = false
+        }
+    }
+
+    private fun endTour() {
+        playing = false
+        tourAudio?.stopLoop()
+        if (tourTitleOn) { tourBox.animate().alpha(0f).setDuration(500).start(); tourTitleOn = false }
+        if (tourScreen) { tourScreen = false; rebuildScene() }
+        Ui.toast(this, "Fin de la visite · ▶ pour la revoir")
+        main.post { refreshControls() }
+    }
+
+    private fun stopTour() {
+        tour = null
+        tourChapter = null
+        tourAudio?.stopLoop()
+        tourAudio?.silence()
+        tourBox.animate().cancel()
+        tourBox.visibility = View.GONE
+        tourTitleOn = false
+        if (tourScreen) { tourScreen = false; rebuildScene() }
+    }
 
     // ================================================================== séance
 
@@ -312,7 +426,7 @@ class CinemaActivity : Activity(), SensorEventListener {
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         view = CinemaView(this)
         view.onUserCamera = {
-            if (plan != null) { plan = null; path = "libre"; playing = timelapse && playing; main.post { refreshControls() } }
+            if (plan != null) { if (path == "auto") main.post { stopTour() }; plan = null; path = "libre"; playing = timelapse && playing; main.post { refreshControls() } }
         }
         view.onLook = { dx, dy -> dragYaw += dx * 0.18f; dragPitch = (dragPitch + dy * 0.18f).coerceIn(-60f, 60f); applyImmersive() }
         root.addView(view, FrameLayout.LayoutParams(-1, -1))
@@ -386,6 +500,12 @@ class CinemaActivity : Activity(), SensorEventListener {
         rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         controls.addView(rows)
         root.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(12), dp(12)) })
+        // titres de la visite auto
+        tourBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; visibility = View.GONE }
+        tourTitle = Ui.text(this, "", 34f, Color.WHITE, true).apply { setShadowLayer(14f, 0f, 2f, Color.BLACK); gravity = Gravity.CENTER }
+        tourSub = Ui.text(this, "", 17f, Color.argb(235, 255, 255, 255)).apply { setShadowLayer(10f, 0f, 1f, Color.BLACK); gravity = Gravity.CENTER }
+        tourBox.addView(tourTitle); tourBox.addView(tourSub)
+        root.addView(tourBox, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM).apply { bottomMargin = dp(230) })
         setContentView(root)
     }
 
@@ -413,16 +533,33 @@ class CinemaActivity : Activity(), SensorEventListener {
         val lamps = Sky.lampModes.map { (id, label) -> chip(label, lampMode == id) { lampMode = id; refreshControls() } }
         add(scrollRow(*(season + meteo + lamps).toTypedArray()))
         // trajets et lecture
-        val paths = CinemaPath.paths.map { (id, label) -> chip(label, path == id) { selectPath(id) } }
+        val paths = (listOf("auto" to "🎥 Visite auto") + CinemaPath.paths).map { (id, label) -> chip(label, path == id) { selectPath(id) } }
         val play = chip(if (playing) "⏸ Pause" else "▶ Lecture", playing) {
             playing = !playing
             if (playing && plan == null && path != "libre" && path != "immersif") selectPath(path)
+            else if (path == "auto") {
+                if (playing) {
+                    if (t >= (plan?.duration ?: 0f) - 0.05f) { t = 0f; tourChapter = null }
+                    if (tourMusic) startMusic()
+                } else { tourAudio?.stopLoop(); tourAudio?.silence() }
+            }
             refreshControls()
         }
         playBtn = play
         val tl = chip("⏱ Timelapse", timelapse) { timelapse = !timelapse; if (timelapse) playing = true; refreshControls() }
         val lb = chip("▭ Cinéma 21:9", letterbox) { letterbox = !letterbox; layoutBars(); refreshControls() }
         add(scrollRow(*(paths + listOf(play, tl, lb)).toTypedArray()))
+        if (path == "auto") {
+            val opts = ArrayList<View>()
+            for ((sec, lab) in listOf(60f to "⏱ 1 min", 120f to "⏱ 2 min", 240f to "⏱ 4 min")) opts.add(chip(lab, tourSeconds == sec) { tourSeconds = sec; startTour(); refreshControls() })
+            opts.add(chip("🚶 À hauteur d'homme", !tourDrone) { tourDrone = false; startTour(); refreshControls() })
+            opts.add(chip("🚁 Drone", tourDrone) { tourDrone = true; startTour(); refreshControls() })
+            opts.add(chip("🗣️ Voix", tourVoice) { tourVoice = !tourVoice; if (!tourVoice) tourAudio?.silence(); refreshControls() })
+            opts.add(chip("🎵 Musique", tourMusic) { tourMusic = !tourMusic; if (tourMusic && playing) startMusic() else tourAudio?.stopLoop(); refreshControls() })
+            opts.add(chip("🌇 Le jour tombe", tourDusk) { tourDusk = !tourDusk; refreshControls() })
+            opts.add(chip("🎬 Exporter en MP4", false) { videoDialog() })
+            add(scrollRow(*opts.toTypedArray()))
+        }
         // études, comparaison, export
         val hasShutters = project.openings.any { it.shutter.isNotEmpty() } || project.levels.any { l -> l.openings.any { it.shutter.isNotEmpty() } }
         val extra = ArrayList<View>()
@@ -478,7 +615,8 @@ class CinemaActivity : Activity(), SensorEventListener {
         if (!hourBar.isPressed) hourBar.progress = (hour * 60f).toInt().coerceIn(0, 1439)
         val monthName = listOf("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")[month - 1]
         info.text = "🎬  ${project.name}\n${Sky.describe(hour, a)} · 21 $monthName" +
-            if (path != "libre") "\n" + (CinemaPath.paths.firstOrNull { it.first == path }?.second ?: "") + if (path == "immersif") " : bouge la tablette pour regarder autour de toi" else "" else ""
+            if (path == "auto") "\n🎥 Visite auto · " + (tourChapter?.title?.ifEmpty { null } ?: "en route") + String.format(Locale.FRANCE, " · %d:%02d / %d:%02d", t.toInt() / 60, t.toInt() % 60, (plan?.duration ?: 0f).toInt() / 60, (plan?.duration ?: 0f).toInt() % 60)
+            else if (path != "libre") "\n" + (CinemaPath.paths.firstOrNull { it.first == path }?.second ?: "") + if (path == "immersif") " : bouge la tablette pour regarder autour de toi" else "" else ""
     }
 
     private fun layoutBars() {
@@ -495,12 +633,14 @@ class CinemaActivity : Activity(), SensorEventListener {
     // ================================================================== trajets
 
     private fun selectPath(id: String) {
+        if (path == "auto" && id != "auto") stopTour()
         stopSensor()
         view.lookMode = false
         roomNav.visibility = View.GONE
         view.renderer.fade = 0f
         path = id
         when (id) {
+            "auto" -> { startTour(); refreshControls(); return }
             "libre" -> { plan = null; fitFree() }
             "immersif" -> {
                 plan = null
@@ -700,12 +840,14 @@ class CinemaActivity : Activity(), SensorEventListener {
         val w = 1920
         val h = if (letterbox) 800 else 1080
         val what = when {
+            path == "auto" && pl != null -> "Visite auto · " + (if (tourDrone) "drone" else "à hauteur d'homme") + (if (tourDusk) " · le jour tombe" else "")
             pl != null -> CinemaPath.paths.firstOrNull { it.first == path }?.second ?: "Trajet"
             timelapse -> "Plan fixe, journée en accéléré"
             else -> "Plan fixe, tour lent"
         }
         Ui.dialog(this).setTitle("🎬  Vidéo MP4")
             .setMessage("$what\n${duration.toInt()} s · $w × $h · 30 images/s" + (if (timelapse) "\nLa lumière défile du lever au coucher du soleil." else "") +
+                (if (path == "auto") "\nL'écran du home cinéma s'allume pendant la séance. Les titres, la voix et la musique ne sont pas dans la vidéo." else "") +
                 "\n\nLa vidéo est calculée image par image (cela peut prendre une à deux minutes), puis enregistrée dans Téléchargements.")
             .setPositiveButton("Créer la vidéo") { _, _ -> makeVideo(pl, duration, w, h) }
             .setNegativeButton("Annuler", null).show()
@@ -728,6 +870,12 @@ class CinemaActivity : Activity(), SensorEventListener {
         val wea = weather
         val lm = lampMode
         val tl = timelapse
+        val tr = if (path == "auto") tour else null
+        val dusk = tr != null && tourDusk
+        val (th0, th1) = tourHours
+        val scOn = if (tr != null && tr.chapters.any { it.kind == "cinema" })
+            SceneBuilder.build(project, false, true, -1L, false, -1L, true, SceneOptions(wallShadows = true, screenOn = true)) else null
+        val scOff = if (scOn != null && tourScreen) SceneBuilder.build(project, false, true, -1L, false, -1L, true, SceneOptions(wallShadows = true, screenOn = false)) else sc
         val cancelFlag = java.util.concurrent.atomic.AtomicBoolean(false)
         val text = Ui.text(this, "Préparation…", 15f)
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(18), dp(24), dp(8)); addView(text) }
@@ -737,9 +885,9 @@ class CinemaActivity : Activity(), SensorEventListener {
         Thread {
             val ok = OffscreenRenderer(this).video(file, w, h, fps, frames, { i, r, c ->
                 val tt = i / fps.toFloat()
-                r.scene = sc
+                r.scene = if (tr != null && scOn != null && tr.chapterAt(tt)?.kind == "cinema") scOn else if (tr != null) scOff else sc
                 r.time = tt
-                val hh = if (tl) h0 + (h1 - h0) * tt / duration else startHour
+                val hh = if (dusk) th0 + (th1 - th0) * tt / duration else if (tl) h0 + (h1 - h0) * tt / duration else startHour
                 r.ambience = Sky.at(lat, lon, mo, hh, north, wea, lm)
                 if (pl != null) {
                     val s = pl.at(tt)

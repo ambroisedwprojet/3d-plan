@@ -52,6 +52,7 @@ class MainActivity : Activity() {
         })
         val actions = Ui.row(this)
         actions.addView(Ui.button(this, "＋  Nouveau projet", Ui.Style.PRIMARY) { newProject(false) }, Ui.lp(-2, dp(48)))
+        actions.addView(Ui.button(this, "✨  Générer une maison", Ui.Style.PRIMARY) { startActivity(Intent(this, GeneratorActivity::class.java)) }, Ui.lp(-2, dp(48)).apply { leftMargin = dp(10) })
         actions.addView(Ui.button(this, "📷  Scanner une pièce", Ui.Style.DARK) { newProject(true) }, Ui.lp(-2, dp(48)).apply { leftMargin = dp(10) })
         actions.addView(Ui.button(this, "⤒  Importer un projet", Ui.Style.DARK) { importProject() }, Ui.lp(-2, dp(48)).apply { leftMargin = dp(10) })
         actions.addView(android.view.View(this), Ui.lp(0, 1, 1f))
@@ -77,11 +78,39 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    private var filter = "tous"
+
+    /** Catégorie d'un projet : maison complète, intérieur seul, extérieur seul, et home cinéma. */
+    private fun categories(p: Project): Set<String> {
+        val out = HashSet<String>()
+        val rooms = p.levels.indices.sumOf { p.roomsOf(it).size }.coerceAtLeast(p.rooms().size)
+        val outside = p.zones.isNotEmpty() || p.furniture.any { com.ambroise.plan3d.model.FurnitureCatalog.isOutdoor(it.type) }
+        if (p.exterior || (rooms == 0 && outside)) out.add("exterieur")
+        else if (rooms >= 3 && (outside || p.levels.size > 1)) out.add("maison")
+        else out.add("interieur")
+        if (p.cinemas.isNotEmpty() || p.furniture.any { it.type == "ecran_projection" || it.type == "fauteuil_cinema" }) out.add("cinema")
+        return out
+    }
+
     private fun refresh() {
         grid.removeAllViews()
-        val projects = store.list()
-        if (projects.isEmpty()) {
-            grid.addView(Ui.tip(this, "Aucun projet pour l'instant.\n\n• « Scanner une pièce » : vise les coins de ta pièce avec la caméra, les murs se créent tout seuls.\n• « Nouveau projet » : dessine ton plan au S Pen, il passe en 3D en temps réel.").apply {
+        val all = store.list()
+        val projects = if (filter == "tous") all else all.filter { filter in categories(it) }
+        if (all.isNotEmpty()) {
+            val chips = Ui.row(this)
+            for ((id, label) in listOf("tous" to "Tous", "maison" to "🏡 Maisons", "interieur" to "🛋️ Intérieur", "exterieur" to "🌳 Extérieur", "cinema" to "🎬 Home cinéma")) {
+                val n = if (id == "tous") all.size else all.count { id in categories(it) }
+                chips.addView(Ui.button(this, "$label  $n", if (filter == id) Ui.Style.CHIP_ON else Ui.Style.CHIP) { filter = id; refresh() }.apply { textSize = 13.5f },
+                    Ui.lp(-2, dp(42)).apply { rightMargin = dp(8) })
+            }
+            grid.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, Ui.lp(-1, -2).apply { bottomMargin = dp(12) })
+        }
+        if (projects.isEmpty() && all.isNotEmpty()) {
+            grid.addView(Ui.tip(this, "Aucun projet dans cette catégorie."), Ui.lp(-1, -2))
+            return
+        }
+        if (all.isEmpty()) {
+            grid.addView(Ui.tip(this, "Aucun projet pour l'instant.\n\n• « Scanner une pièce » : vise les coins de ta pièce avec la caméra, les murs se créent tout seuls.\n• « Nouveau projet » : dessine ton plan au S Pen, il passe en 3D en temps réel.\n• « Générer une maison » : décris-la avec tes mots, l'appli dessine trois plans meublés.").apply {
                 textSize = 16f
             }, Ui.lp(-1, -2))
             return

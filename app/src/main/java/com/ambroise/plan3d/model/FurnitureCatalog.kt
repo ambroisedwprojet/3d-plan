@@ -70,6 +70,10 @@ object FurnitureCatalog {
     private const val LUMIERE = "Éclairage"
     private const val DECO = "Déco et plantes"
     private const val EXT = "Extérieur"
+    private const val EXT_MOB = "Mobilier de jardin"
+    private const val EXT_PLA = "Plantes et arbres"
+    private const val EXT_CON = "Constructions et loisirs"
+    private const val EXT_LUM = "Éclairage et arrosage"
     private const val CINE = "Home cinéma"
     private const val ACOU = "Acoustique"
 
@@ -181,33 +185,45 @@ object FurnitureCatalog {
         FurnitureType("nuage_acoustique", "Nuage acoustique", "☁️", ACOU, 1.2f, 1.2f, 0.2f, c(0xFFEDEBE6), c(0xFF9A9A9A), 2.3f, keywords = "plafond suspendu absorbant"),
         FurnitureType("rideau", "Rideau épais", "🪟", ACOU, 1.6f, 0.12f, 2.4f, c(0xFF5B6770), c(0xFF7A858D), keywords = "voilage velours occultant"),
         // Extérieur
-        FurnitureType("table_jardin", "Table de jardin", "⛱️", EXT, 1.6f, 0.9f, 0.74f, c(0xFF9A7B5C), ANTHRACITE),
-        FurnitureType("chaise_jardin", "Chaise de jardin", "🪑", EXT, 0.55f, 0.6f, 0.85f, ANTHRACITE, c(0xFF9A7B5C)),
-        FurnitureType("salon_jardin", "Canapé de jardin", "🛋️", EXT, 1.8f, 0.8f, 0.75f, c(0xFF5E5A55), c(0xFFDCD3C3)),
-        FurnitureType("bain_soleil", "Bain de soleil", "🌞", EXT, 0.7f, 1.95f, 0.75f, c(0xFF9A7B5C), c(0xFFF0EBE1)),
-        FurnitureType("parasol", "Parasol", "⛱️", EXT, 2.7f, 2.7f, 2.5f, c(0xFFE9E1D3), WOOD),
-        FurnitureType("jardiniere", "Jardinière", "🌱", EXT, 1.0f, 0.4f, 0.7f, ANTHRACITE, GREEN2),
-        FurnitureType("arbre", "Arbre (taille adulte)", "🌳", EXT, 4.5f, 4.5f, 6.0f, c(0xFF6B4E35), c(0xFF4E7A3E)),
-        FurnitureType("arbre_fruitier", "Arbre fruitier", "🍎", EXT, 3.5f, 3.5f, 4.0f, c(0xFF6B4E35), c(0xFF5E8F45)),
-        FurnitureType("arbuste", "Arbuste", "🌿", EXT, 1.0f, 1.0f, 1.2f, c(0xFF6B4E35), c(0xFF5E8C4A)),
-        FurnitureType("haie_bloc", "Haie (1 m)", "🌲", EXT, 1.0f, 0.6f, 1.8f, c(0xFF6B4E35), c(0xFF3F6B3A)),
-        FurnitureType("spa", "Spa / jacuzzi", "♨️", EXT, 2.1f, 2.1f, 0.9f, c(0xFF6E5B4C), WATER),
-        FurnitureType("abri_jardin", "Abri de jardin", "🛖", EXT, 2.5f, 2.0f, 2.2f, c(0xFF9A7B5C), ANTHRACITE),
-        FurnitureType("barbecue", "Barbecue", "🍖", EXT, 1.2f, 0.55f, 1.05f, ANTHRACITE, CHROME),
-        FurnitureType("cuisine_ete", "Cuisine d'été", "🍳", EXT, 2.2f, 0.7f, 0.92f, c(0xFF5E5A55), c(0xFFDCD3C3)),
-        FurnitureType("carport", "Carport", "🚗", EXT, 3.2f, 5.2f, 2.4f, c(0xFF9A7B5C), ANTHRACITE),
-        FurnitureType("pergola", "Pergola", "🏛️", EXT, 4.0f, 3.0f, 2.5f, c(0xFF9A7B5C), c(0xFFB0956F)),
-        FurnitureType("portail", "Portail", "🚧", EXT, 3.5f, 0.12f, 1.5f, ANTHRACITE, c(0xFF2E2E2E)),
-        FurnitureType("borne_lumineuse", "Borne lumineuse", "🏮", EXT, 0.15f, 0.15f, 0.65f, ANTHRACITE, c(0xFFFFF1C9)),
-        FurnitureType("arroseur", "Arroseur", "💧", EXT, 0.2f, 0.2f, 0.15f, c(0xFF2F7D4F), WATER),
-        FurnitureType("goutte_a_goutte", "Goutte-à-goutte (2 m)", "💧", EXT, 2.0f, 0.05f, 0.02f, c(0xFF3A2E26), WATER, keywords = "arrosage tuyau"),
-        FurnitureType("spot_jardin", "Spot de jardin", "🔦", EXT, 0.12f, 0.12f, 0.18f, ANTHRACITE, c(0xFFFFF1C9), keywords = "éclairage lumière"),
-        FurnitureType("applique_ext", "Applique extérieure", "💡", EXT, 0.16f, 0.14f, 0.26f, ANTHRACITE, c(0xFFFFF1C9), 1.9f, keywords = "éclairage lumière mur"),
-        FurnitureType("robinet_ext", "Robinet extérieur", "🚰", EXT, 0.1f, 0.12f, 0.15f, CHROME, c(0xFF3A5E7A), 0.6f, keywords = "eau arrosage"),
-        FurnitureType("trampoline", "Trampoline", "🤸", EXT, 3.0f, 3.0f, 2.5f, c(0xFF1E1E1E), c(0xFF2F6FB0))
+        FurnitureType("table_jardin", "Table de jardin", "⛱️", EXT_MOB, 1.6f, 0.9f, 0.74f, c(0xFF9A7B5C), ANTHRACITE),
+        FurnitureType("chaise_jardin", "Chaise de jardin", "🪑", EXT_MOB, 0.55f, 0.6f, 0.85f, ANTHRACITE, c(0xFF9A7B5C)),
+        FurnitureType("salon_jardin", "Canapé de jardin", "🛋️", EXT_MOB, 1.8f, 0.8f, 0.75f, c(0xFF5E5A55), c(0xFFDCD3C3)),
+        FurnitureType("bain_soleil", "Bain de soleil", "🌞", EXT_MOB, 0.7f, 1.95f, 0.75f, c(0xFF9A7B5C), c(0xFFF0EBE1)),
+        FurnitureType("parasol", "Parasol", "⛱️", EXT_MOB, 2.7f, 2.7f, 2.5f, c(0xFFE9E1D3), WOOD),
+        FurnitureType("jardiniere", "Jardinière", "🌱", EXT_PLA, 1.0f, 0.4f, 0.7f, ANTHRACITE, GREEN2),
+        FurnitureType("arbre", "Arbre (taille adulte)", "🌳", EXT_PLA, 4.5f, 4.5f, 6.0f, c(0xFF6B4E35), c(0xFF4E7A3E)),
+        FurnitureType("arbre_fruitier", "Arbre fruitier", "🍎", EXT_PLA, 3.5f, 3.5f, 4.0f, c(0xFF6B4E35), c(0xFF5E8F45)),
+        FurnitureType("arbuste", "Arbuste", "🌿", EXT_PLA, 1.0f, 1.0f, 1.2f, c(0xFF6B4E35), c(0xFF5E8C4A)),
+        FurnitureType("haie_bloc", "Haie (1 m)", "🌲", EXT_PLA, 1.0f, 0.6f, 1.8f, c(0xFF6B4E35), c(0xFF3F6B3A)),
+        FurnitureType("spa", "Spa / jacuzzi", "♨️", EXT_CON, 2.1f, 2.1f, 0.9f, c(0xFF6E5B4C), WATER),
+        FurnitureType("abri_jardin", "Abri de jardin", "🛖", EXT_CON, 2.5f, 2.0f, 2.2f, c(0xFF9A7B5C), ANTHRACITE),
+        FurnitureType("barbecue", "Barbecue", "🍖", EXT_CON, 1.2f, 0.55f, 1.05f, ANTHRACITE, CHROME),
+        FurnitureType("cuisine_ete", "Cuisine d'été", "🍳", EXT_CON, 2.2f, 0.7f, 0.92f, c(0xFF5E5A55), c(0xFFDCD3C3)),
+        FurnitureType("carport", "Carport", "🚗", EXT_CON, 3.2f, 5.2f, 2.4f, c(0xFF9A7B5C), ANTHRACITE),
+        FurnitureType("pergola", "Pergola", "🏛️", EXT_CON, 4.0f, 3.0f, 2.5f, c(0xFF9A7B5C), c(0xFFB0956F)),
+        FurnitureType("portail", "Portail", "🚧", EXT_CON, 3.5f, 0.12f, 1.5f, ANTHRACITE, c(0xFF2E2E2E)),
+        FurnitureType("borne_lumineuse", "Borne lumineuse", "🏮", EXT_LUM, 0.15f, 0.15f, 0.65f, ANTHRACITE, c(0xFFFFF1C9)),
+        FurnitureType("arroseur", "Arroseur", "💧", EXT_LUM, 0.2f, 0.2f, 0.15f, c(0xFF2F7D4F), WATER),
+        FurnitureType("goutte_a_goutte", "Goutte-à-goutte (2 m)", "💧", EXT_LUM, 2.0f, 0.05f, 0.02f, c(0xFF3A2E26), WATER, keywords = "arrosage tuyau"),
+        FurnitureType("spot_jardin", "Spot de jardin", "🔦", EXT_LUM, 0.12f, 0.12f, 0.18f, ANTHRACITE, c(0xFFFFF1C9), keywords = "éclairage lumière"),
+        FurnitureType("applique_ext", "Applique extérieure", "💡", EXT_LUM, 0.16f, 0.14f, 0.26f, ANTHRACITE, c(0xFFFFF1C9), 1.9f, keywords = "éclairage lumière mur"),
+        FurnitureType("robinet_ext", "Robinet extérieur", "🚰", EXT_LUM, 0.1f, 0.12f, 0.15f, CHROME, c(0xFF3A5E7A), 0.6f, keywords = "eau arrosage"),
+        FurnitureType("trampoline", "Trampoline", "🤸", EXT_CON, 3.0f, 3.0f, 2.5f, c(0xFF1E1E1E), c(0xFF2F6FB0))
     )
 
     val categories: List<String> = types.map { it.category }.distinct()
+
+    /** Grandes familles du catalogue et leurs catégories. */
+    val families: List<Pair<String, List<String>>> = listOf(
+        "🏠 Intérieur" to listOf(SALON, CHAMBRE, CUISINE, REPAS, SDB, BUREAU, ENTREE, ENFANT, ELECTRO, LUMIERE, DECO),
+        "🎬 Cinéma et son" to listOf(CINE, ACOU),
+        "🌳 Extérieur" to listOf(EXT_MOB, EXT_PLA, EXT_CON, EXT_LUM)
+    )
+
+    fun familyOf(category: String): String = families.firstOrNull { category in it.second }?.first ?: families[0].first
+
+    /** Le meuble est-il fait pour l'extérieur ? */
+    fun isOutdoor(type: String): Boolean = byId(type).category in families[2].second
 
     fun byId(id: String): FurnitureType = types.firstOrNull { it.id == id } ?: types[0]
 

@@ -91,6 +91,9 @@ class EditorActivity : Activity() {
     private var catalogQuery = ""
     /** Position du ruban de catégories du catalogue (gardée quand le panneau se reconstruit). */
     private var catalogScrollX = 0
+    private var refurnishSeed = 0
+    private var catalogFamily = FurnitureCatalog.families[0].first
+    private val familyLast = HashMap<String, String>()
     private var maxWidth = 0f
     private var styleId: String? = null
     private var catalogList: LinearLayout? = null
@@ -598,11 +601,29 @@ class EditorActivity : Activity() {
         }
         add(search, 4)
 
-        // Filtres : favoris, récents, Mes meubles, puis catégories
+        // Filtres : favoris, récents, Mes meubles ; familles (intérieur, cinéma et son, extérieur) ; catégories de la famille
+        val mine = listOf("*fav" to "★ Favoris", "*recent" to "🕘 Récents", "*lib" to "📦 Mes meubles").map { (key, label) ->
+            Ui.button(this, label, if (catalogFilter == key && catalogQuery.isBlank()) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                catalogFilter = key; catalogQuery = ""; rebuildPanel()
+            }.apply { textSize = 13f }
+        }
+        addButtons(*mine.toTypedArray())
+        if (!catalogFilter.startsWith("*")) catalogFamily = FurnitureCatalog.familyOf(catalogFilter)
+        val fams = FurnitureCatalog.families.map { (fam, cats) ->
+            val on = fam == catalogFamily && !catalogFilter.startsWith("*")
+            Ui.button(this, fam, if (on) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                catalogFamily = fam
+                catalogFilter = familyLast[fam]?.takeIf { it in cats } ?: cats.first()
+                catalogQuery = ""
+                catalogScrollX = 0
+                rebuildPanel()
+            }.apply { textSize = 13f }
+        }
+        addButtons(*fams.toTypedArray())
+        if (!catalogFilter.startsWith("*")) familyLast[catalogFamily] = catalogFilter
         val chips = Ui.row(this)
         val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }
-        val filters = listOf("*fav" to "★ Favoris", "*recent" to "🕘 Récents", "*lib" to "📦 Mes meubles") +
-            FurnitureCatalog.categories.map { it to it }
+        val filters = (FurnitureCatalog.families.firstOrNull { it.first == catalogFamily }?.second ?: FurnitureCatalog.categories).map { it to it }
         var selectedChip: Button? = null
         for ((key, label) in filters) {
             val on = catalogFilter == key && catalogQuery.isBlank()
@@ -1001,7 +1022,7 @@ class EditorActivity : Activity() {
                 2 -> addPool()
                 3 -> { ensureZoneTool(); state.select(Selection.None); state.setTool(Tool.ZONE) }
                 4 -> { state.wallKind = "cloture"; state.select(Selection.None); state.setTool(Tool.WALL) }
-                5 -> { catalogFilter = "Extérieur"; catalogQuery = ""; state.select(Selection.None); state.setTool(Tool.FURNITURE) }
+                5 -> { catalogFilter = "Mobilier de jardin"; catalogQuery = ""; state.select(Selection.None); state.setTool(Tool.FURNITURE) }
                 6 -> { if (p.zones.isEmpty()) addGarden(false); state.select(Selection.None); state.setTool(Tool.SELECT); rebuildPanel() }
                 else -> p.zones.filter { it.type == "piscine" }.getOrNull(item.itemId - 100)?.let { openPoolStudio(it) }
             }
@@ -1194,7 +1215,7 @@ class EditorActivity : Activity() {
         addButtons(Ui.button(this, "🚧  Tracer une clôture") { state.wallKind = "cloture"; state.setTool(Tool.WALL) })
         add(Ui.section(this, "Équipements"))
         add(Ui.text(this, "Pergola, spa, abri, barbecue, cuisine d'été, carport, portail, arbres, éclairage et arrosage : dans le catalogue, catégorie Extérieur.", 13f, Palette.TEXT_SOFT), 0)
-        addButtons(Ui.button(this, "🛋️  Catalogue Extérieur") { catalogFilter = "Extérieur"; catalogQuery = ""; state.setTool(Tool.FURNITURE) })
+        addButtons(Ui.button(this, "🛋️  Catalogue Extérieur") { catalogFilter = "Mobilier de jardin"; catalogQuery = ""; state.setTool(Tool.FURNITURE) })
     }
 
     private fun zonePanel(z: com.ambroise.plan3d.model.Zone) {
@@ -1595,6 +1616,10 @@ class EditorActivity : Activity() {
         addButtons(Ui.button(this, "✨  Inspirer cette pièce", Ui.Style.PRIMARY) { openRoomInspiration(r) })
         if (st != null) addButtons(Ui.button(this, "Retirer le style de la pièce") {
             edit { state.project.setStyle(r, state.project.activeLevel, null) }
+            rebuildPanel()
+        })
+        addButtons(Ui.button(this, "🎲  Remeubler cette pièce") {
+            edit { com.ambroise.plan3d.model.HouseGen.refurnish(state.project, r, state.project.activeLevel, ++refurnishSeed) }
             rebuildPanel()
         })
         add(Ui.section(this, "🔊  Son et cinéma"))

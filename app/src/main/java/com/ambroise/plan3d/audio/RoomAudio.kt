@@ -53,6 +53,64 @@ class RoomAudio(private val ctx: Context) {
         track = null
     }
 
+    private var loop: AudioTrack? = null
+
+    /** Joue une boucle (musique d'ambiance) à faible volume, jusqu'à [stopLoop]. */
+    fun playLoop(l: FloatArray, r: FloatArray, sr: Int, volume: Float) {
+        stopLoop()
+        val n = min(l.size, r.size)
+        val pcm = ShortArray(n * 2)
+        for (i in 0 until n) {
+            pcm[i * 2] = (l[i].coerceIn(-1f, 1f) * 32767f).roundToInt().toShort()
+            pcm[i * 2 + 1] = (r[i].coerceIn(-1f, 1f) * 32767f).roundToInt().toShort()
+        }
+        val t = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+            .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(sr).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build())
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .setBufferSizeInBytes(pcm.size * 2)
+            .build()
+        t.write(pcm, 0, pcm.size)
+        t.setLoopPoints(0, n, -1)
+        t.setVolume(volume)
+        t.play()
+        loop = t
+    }
+
+    fun stopLoop() {
+        loop?.let { runCatching { it.stop() }; it.release() }
+        loop = null
+    }
+
+    private var speaker: TextToSpeech? = null
+    private var speakerReady = false
+    private var pendingSpeech: String? = null
+
+    /** Lit une phrase à voix haute (la précédente est interrompue). */
+    fun speak(text: String) {
+        if (text.isBlank()) return
+        val sp = speaker
+        if (sp == null) {
+            pendingSpeech = text
+            var e: TextToSpeech? = null
+            e = TextToSpeech(ctx.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    e?.language = Locale.FRANCE
+                    e?.setSpeechRate(0.95f)
+                    speakerReady = true
+                    pendingSpeech?.let { e?.speak(it, TextToSpeech.QUEUE_FLUSH, null, "visite") }
+                    pendingSpeech = null
+                }
+            }
+            speaker = e
+            return
+        }
+        if (!speakerReady) { pendingSpeech = text; return }
+        sp.speak(text, TextToSpeech.QUEUE_FLUSH, null, "visite")
+    }
+
+    fun silence() { runCatching { speaker?.stop() }; pendingSpeech = null }
+
     /** Phrase lue par la synthèse vocale du téléphone, rendue en échantillons (mono). */
     fun voice(text: String, done: (FloatArray?, Int) -> Unit) {
         val file = File(ctx.cacheDir, "voix_piece.wav")
@@ -136,8 +194,11 @@ class RoomAudio(private val ctx: Context) {
 
     fun release() {
         stop()
+        stopLoop()
         recording = false
         tts?.shutdown()
         tts = null
+        speaker?.shutdown()
+        speaker = null
     }
 }

@@ -206,6 +206,39 @@ object AudioDsp {
         return normalize(out, 0.8f)
     }
 
+    /** Nappe musicale douce qui boucle sans coupure (accords la mineur, fa, do, sol), en stéréo. */
+    fun ambient(sr: Int, chordSeconds: Float = 4f): Pair<FloatArray, FloatArray> {
+        val chords = listOf(floatArrayOf(110f, 130.81f, 164.81f, 220f, 329.63f), floatArrayOf(87.31f, 130.81f, 174.61f, 220f, 349.23f),
+            floatArrayOf(130.81f, 164.81f, 196f, 261.63f, 392f), floatArrayOf(98f, 146.83f, 196f, 246.94f, 293.66f))
+        val T = (chordSeconds * sr).toInt()
+        val n = T * chords.size
+        val l = FloatArray(n); val r = FloatArray(n)
+        for (layer in 0..1) {
+            val off = layer * T / 2
+            for ((ci, ch) in chords.withIndex()) {
+                val start = ci * T + off
+                for (k in 0 until T) {
+                    val idx = (start + k) % n
+                    val env = sin(PI * k / T).let { it * it }.toFloat()
+                    val tt = (start + k).toDouble() / sr
+                    var vl = 0.0; var vr = 0.0
+                    for ((j, f) in ch.withIndex()) {
+                        val a = if (j == 0) 0.32 else 0.18 / (1 + j * 0.25)
+                        vl += a * sin(2.0 * PI * f * tt + j)
+                        vr += a * sin(2.0 * PI * f * 1.003 * tt + j * 1.7)
+                    }
+                    l[idx] += (vl * env * 0.5).toFloat()
+                    r[idx] += (vr * env * 0.5).toFloat()
+                }
+            }
+        }
+        var m = 0f
+        for (i in 0 until n) m = max(m, max(abs(l[i]), abs(r[i])))
+        val g = if (m > 0f) 0.55f / m else 1f
+        for (i in 0 until n) { l[i] *= g; r[i] *= g }
+        return l to r
+    }
+
     fun normalize(x: FloatArray, peak: Float): FloatArray {
         var m = 0f
         for (v in x) m = max(m, abs(v))

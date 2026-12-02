@@ -522,7 +522,7 @@ class RoomInspirationActivity : Activity() {
     }
 
     private fun addPieceDialog() {
-        val list = FurnitureCatalog.types.filter { it.category != "Extérieur" && it.id !in NOT_MODEL }
+        val list = FurnitureCatalog.types.filter { !FurnitureCatalog.isOutdoor(it.id) && it.id !in NOT_MODEL }
         Ui.dialog(this).setTitle("Ajouter un meuble").setItems(list.map { "${it.emoji}  ${it.label}  ·  ${it.category}" }.toTypedArray()) { _, i ->
             val f = face() ?: return@setItems
             val t = list[i]

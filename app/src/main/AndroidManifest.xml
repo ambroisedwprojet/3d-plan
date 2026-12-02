@@ -85,6 +85,11 @@
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
             android:exported="false" />
         <activity
+            android:name=".ui.GeneratorActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="false" />
+        <activity
             android:name=".ui.AcousticsActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
             android:screenOrientation="sensorLandscape"
