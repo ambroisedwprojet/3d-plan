@@ -132,6 +132,11 @@ class Project(var id: String, var name: String) {
     var floorTexScale = 0.6f
     var wallTexture: String? = null
     var wallTexScale = 0.5f
+    /** Façade : couleur et matière du côté extérieur des murs (null = comme les murs intérieurs). */
+    var facadeColor: Int? = null
+    var facadeTexture: String? = null
+    /** Menuiseries (cadres des fenêtres et des portes), null = blanc. */
+    var frameColor: Int? = null
     var created = System.currentTimeMillis()
     var modified = created
     var nextId = 1L
@@ -266,6 +271,10 @@ class Project(var id: String, var name: String) {
         else Finish(floorColor, floorTexture, floorTexScale)
 
     /** Murs (côté pièce) : ceux de son style, sinon ceux du projet. */
+    val hasFacade: Boolean get() = facadeColor != null || facadeTexture != null
+
+    fun facadeFinish(): Finish = Finish(facadeColor ?: wallColor, facadeTexture, if (facadeTexture != null) 0.9f else wallTexScale)
+
     fun wallFinish(st: RoomStyle?): Finish =
         if (st != null && st.hasWalls) Finish(st.wallColor ?: wallColor, st.wallTexture, if (st.wallTexture != null) st.wallTexScale else wallTexScale)
         else Finish(wallColor, wallTexture, wallTexScale)

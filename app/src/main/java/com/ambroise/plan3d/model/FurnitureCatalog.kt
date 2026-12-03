@@ -140,6 +140,7 @@ object FurnitureCatalog {
         FurnitureType("escalier_droit", "Escalier droit", "🪜", ENTREE, 0.9f, 3.2f, 2.7f, WOOD, WHITE, keywords = "marches étage"),
         FurnitureType("escalier_quart", "Escalier quart tournant", "🪜", ENTREE, 1.9f, 2.6f, 2.7f, WOOD, WHITE, keywords = "marches étage"),
         FurnitureType("escalier_helico", "Escalier hélicoïdal", "🌀", ENTREE, 1.6f, 1.6f, 2.7f, WOOD, METAL, keywords = "colimaçon marches étage"),
+        FurnitureType("escalier_suspendu", "Escalier suspendu", "🪜", ENTREE, 0.9f, 3.2f, 2.7f, WOOD, METAL, keywords = "marches flottantes porte-à-faux étage"),
         // Enfant
         FurnitureType("lit_bebe", "Lit bébé", "👶", ENFANT, 0.66f, 1.26f, 0.95f, WHITE, c(0xFFE9E1D3)),
         FurnitureType("lit_enfant", "Lit enfant", "🧸", ENFANT, 0.97f, 1.97f, 0.75f, WHITE, c(0xFFB8D0C8)),
@@ -722,6 +723,32 @@ object FurnitureCatalog {
                         val xb = right - sw - run * i
                         box(xb - run, xb, top - 0.04f, top, back, back + land, c1)
                         box(xb - run, xb, 0f, top - 0.04f, back, back + 0.02f, c2)
+                    }
+                }
+                "escalier_suspendu" -> {
+                    // marches épaisses en porte-à-faux depuis le mur, sans contremarches, main courante fine côté vide
+                    val n = max(2, ceil(h / 0.18f).toInt())
+                    val rise = h / n
+                    val run = (front - back) / n
+                    for (i in 0 until n) {
+                        val top = rise * (i + 1)
+                        val za = front - run * (i + 1)
+                        box(left, right - 0.03f, top - 0.07f, top, za + 0.005f, za + run - 0.005f, c1)
+                    }
+                    box(left, left + 0.012f, 0f, h, back, front, c2)
+                    // main courante : de 0,9 m au départ jusqu'en haut de l'escalier (reste dans son volume)
+                    fun rail(u: Float) = 0.9f + (h - 0.92f) * u
+                    for (i in 0 until n step 3) {
+                        val u = (i + 0.5f) / n
+                        val za = front - run * (i + 0.5f)
+                        val y0 = rise * (i + 1)
+                        if (rail(u) > y0 + 0.1f) box(right - 0.025f, right - 0.01f, y0, rail(u), za - 0.008f, za + 0.008f, c2)
+                    }
+                    val steps = 24
+                    for (k in 0 until steps) {
+                        val z0 = front - (front - back) * k / steps; val z1 = front - (front - back) * (k + 1) / steps
+                        val y = min(h - 0.02f, rail((k + 0.5f) / steps))
+                        box(right - 0.03f, right - 0.005f, y - 0.02f, y + 0.02f, min(z0, z1), max(z0, z1), c2)
                     }
                 }
                 "escalier_helico" -> {

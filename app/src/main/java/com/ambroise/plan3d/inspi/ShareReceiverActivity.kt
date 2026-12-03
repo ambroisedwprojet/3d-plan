@@ -74,15 +74,47 @@ class ShareReceiverActivity : Activity() {
     private fun chooseProject() {
         val store = ProjectStore(this)
         val projects = store.list()
-        val labels = (listOf("＋  Nouveau projet") + projects.map { it.name }).toTypedArray()
+        val labels = (listOf("✨  Pour générer une maison", "＋  Nouveau projet") + projects.map { it.name }).toTypedArray()
         Ui.dialog(this)
             .setTitle("Ajouter l'inspiration à quel projet ?")
             .setItems(labels) { _, which ->
-                val p = if (which == 0) store.create("Inspirations ${projects.size + 1}") else projects[which - 1]
+                if (which == 0) { importForGenerator(); return@setItems }
+                val p = if (which == 1) store.create("Inspirations ${projects.size + 1}") else projects[which - 2]
                 importInto(store, p)
             }
             .setOnCancelListener { finish() }
             .show()
+    }
+
+    /** Pour le générateur : l'image (ou tout le tableau Pinterest) rejoint ses inspirations, puis on l'ouvre. */
+    private fun importForGenerator() {
+        status.text = "Récupération des images…"
+        Thread {
+            val added = ArrayList<Inspiration>()
+            var error: String? = null
+            try {
+                for (u in uris) InspirationImporter.fromUri(this, u)?.let { added.add(it) }
+                link?.let { l -> added.addAll(InspirationImporter.fromLink(this, l)) }
+            } catch (e: Exception) {
+                error = "Impossible de récupérer l'image (${e.message ?: "connexion"})."
+            }
+            for ((k, a) in added.withIndex()) {
+                runOnUiThread { status.text = "Analyse ${k + 1} / ${added.size} : couleurs, matières, meubles…" }
+                InspirationAnalyzer.analyze(this, a)
+            }
+            GeneratorInbox.add(this, added)
+            runOnUiThread {
+                if (added.isEmpty()) {
+                    status.setTextColor(Color.rgb(180, 71, 58))
+                    status.text = (error ?: "Aucune image trouvée.") + "\n\nAstuce : dans Pinterest, enregistre l'image puis partage-la depuis la galerie."
+                    status.postDelayed({ finish() }, 4500)
+                } else {
+                    Toast.makeText(this, "${added.size} inspiration${if (added.size > 1) "s" else ""} ajoutée${if (added.size > 1) "s" else ""} au générateur", Toast.LENGTH_LONG).show()
+                    startActivity(Intent(this, com.ambroise.plan3d.ui.GeneratorActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    finish()
+                }
+            }
+        }.start()
     }
 
     private fun importInto(store: ProjectStore, p: Project) {

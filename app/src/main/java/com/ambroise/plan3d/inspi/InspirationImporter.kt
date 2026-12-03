@@ -55,6 +55,41 @@ object InspirationImporter {
         return save(ctx, bmp, url)
     }
 
+    /**
+     * Lien partagé : une image, une épingle (son image), ou un tableau Pinterest (jusqu'à [max] images du tableau).
+     * Les images trouvées sont enregistrées (pas encore analysées).
+     */
+    fun fromLink(ctx: Context, url: String, max: Int = 12): List<Inspiration> {
+        val first = download(url)
+        if (first.contentType.startsWith("image/")) return listOfNotNull(decode(first.bytes)?.let { save(ctx, it, url) })
+        val html = String(first.bytes, Charsets.UTF_8)
+        val fin = first.finalUrl
+        val board = Regex("https?://([a-z]+\\.)?pinterest\\.[a-z.]+/(?!pin/)([^/?#]+)/([^/?#]+)/?", RegexOption.IGNORE_CASE).find(fin) != null &&
+            !fin.contains("/pin/") && !fin.contains("/search/") && !fin.contains("/ideas/")
+        if (board) {
+            val seen = LinkedHashMap<String, String>()
+            for (m in Regex("https://i\\.pinimg\\.com/(?:originals|736x|564x|474x|236x)/([0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]+)\\.(jpg|jpeg|png|webp)", RegexOption.IGNORE_CASE).findAll(html)) {
+                val key = m.groupValues[1]
+                if (key !in seen) seen[key] = "https://i.pinimg.com/736x/$key.${m.groupValues[2]}"
+                if (seen.size >= max) break
+            }
+            if (seen.size >= 2) {
+                val out = ArrayList<Inspiration>()
+                for (img in seen.values) {
+                    try {
+                        val d = download(img)
+                        decode(d.bytes)?.let { out.add(save(ctx, it, url)) }
+                    } catch (e: Exception) { }
+                }
+                if (out.isNotEmpty()) return out
+            }
+        }
+        val img = findImage(html, fin) ?: return emptyList()
+        val second = download(img)
+        val bmp = decode(second.bytes) ?: return emptyList()
+        return listOf(save(ctx, bmp, url))
+    }
+
     /** Image principale d'une page : balises og:image / twitter:image, sinon une image Pinterest. */
     fun findImage(html: String, base: String): String? {
         val patterns = listOf(

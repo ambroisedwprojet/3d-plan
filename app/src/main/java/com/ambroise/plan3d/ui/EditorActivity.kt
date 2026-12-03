@@ -565,6 +565,35 @@ class EditorActivity : Activity() {
             }, 0)
         }
 
+        if (!state.project.exterior) {
+            val pr = state.project
+            add(Ui.section(this, "Façade et menuiseries"))
+            val mats = listOf(null to "Comme les murs", "" to "Enduit", "b:pierre" to "Pierre", "b:brique" to "Brique", "b:bois" to "Bardage bois", "b:beton" to "Béton")
+            val cur = if (!pr.hasFacade) null else pr.facadeTexture ?: ""
+            for (rowM in mats.chunked(3)) addButtons(*rowM.map { (id, label) ->
+                Ui.button(this, label, if (id == cur) Ui.Style.CHIP_ON else Ui.Style.CHIP) {
+                    edit {
+                        when (id) {
+                            null -> { pr.facadeColor = null; pr.facadeTexture = null }
+                            "" -> { pr.facadeTexture = null; if (pr.facadeColor == null) pr.facadeColor = 0xFFF1ECE2.toInt() }
+                            else -> { pr.facadeTexture = id; pr.facadeColor = 0xFFFFFFFF.toInt() }
+                        }
+                    }
+                    rebuildPanel()
+                }
+            }.toTypedArray())
+            if (cur == "") add(Ui.swatches(this, intArrayOf(0xFFFFFFFF.toInt(), 0xFFF1ECE2.toInt(), 0xFFE6D8BF.toInt(), 0xFFD8C3A0.toInt(), 0xFFC9C6C0.toInt(), 0xFF8E8B86.toInt(),
+                0xFF4A4D52.toInt(), 0xFFE3C9B0.toInt(), 0xFFB9C9C2.toInt(), 0xFFD9B99B.toInt(), 0xFFA65E46.toInt(), 0xFF2F3134.toInt()), pr.facadeColor ?: 0) { c ->
+                edit { pr.facadeColor = c }
+                rebuildPanel()
+            }, 0)
+            val frames = listOf<Pair<Int?, String>>(null to "Blanc", 0xFFC9CCCF.toInt() to "Gris clair", 0xFF3B3F44.toInt() to "Anthracite", 0xFF1F2124.toInt() to "Noir", 0xFFA87B51.toInt() to "Chêne")
+            add(Ui.text(this, "Menuiseries (fenêtres et portes)", 13f, Palette.TEXT_SOFT), 6)
+            for (rowF in frames.chunked(3)) addButtons(*rowF.map { (c, label) ->
+                Ui.button(this, label, if (c == pr.frameColor) Ui.Style.CHIP_ON else Ui.Style.CHIP) { edit { pr.frameColor = c }; rebuildPanel() }
+            }.toTypedArray())
+        }
+
         val p = state.project
         add(Ui.section(this, "Résumé"))
         val rooms = p.rooms()
@@ -823,7 +852,7 @@ class EditorActivity : Activity() {
         if (typeId.startsWith("escalier") && pr.activeLevel + 1 < pr.levels.size) {
             val t = FurnitureCatalog.byId(typeId)
             val h = pr.levels[pr.activeLevel + 1].elevation - pr.level().elevation
-            return Furniture(newId, t.id, p.x, p.y, 0f, t.w, if (typeId == "escalier_droit") maxOf(t.d, h * 1.15f) else t.d, h, t.color, t.color2, false, 0f)
+            return Furniture(newId, t.id, p.x, p.y, 0f, t.w, if (typeId == "escalier_droit" || typeId == "escalier_suspendu") maxOf(t.d, h * 1.15f) else t.d, h, t.color, t.color2, false, 0f)
         }
         if (typeId.startsWith("lib:")) {
             val item = UserLibrary.get(this, typeId.substring(4)) ?: return null

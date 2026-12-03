@@ -53,11 +53,18 @@ class HouseProgram(
     /** Style d'intérieur (identifiant de StylePresets), "" = couleurs par défaut. */
     var style: String = "",
     var furnish: Boolean = true,
-    var name: String = ""
+    var name: String = "",
+    // ------------------------------------------------ escalier (maison à étage)
+    /** "droit", "suspendu", "quart" (quart tournant) ou "helico" (hélicoïdal). */
+    var stairType: String = "droit",
+    /** "entree", "sejour" ou "couloir". */
+    var stairPlace: String = "entree",
+    // ------------------------------------------------ inspirations (Pinterest, galerie…)
+    val inspirations: MutableList<GenInspiration> = ArrayList()
 ) {
     fun copy(): HouseProgram = HouseProgram(area, levels, bedrooms, suite, bathrooms, wc, openKitchen, island, office, laundry, garage, doubleGarage, playroom,
         cinema, cinemaInLiving, cinemaSeats, cinemaLayout, cinemaScreen, cinemaBudget, plotW, plotD, garden, terrace, pool, poolW, poolD, lawn, driveway,
-        fence, shed, carport, vegetable, trees, style, furnish, name)
+        fence, shed, carport, vegetable, trees, style, furnish, name, stairType, stairPlace, inspirations.map { GenInspiration(it.insp, it.target) }.toMutableList())
 
     /** Résumé lisible, par catégorie. */
     fun summary(): List<Pair<String, String>> {
@@ -74,6 +81,7 @@ class HouseProgram(
         if (laundry) inside.add("buanderie")
         if (playroom) inside.add("salle de jeux")
         if (garage) inside.add(if (doubleGarage) "garage double" else "garage")
+        if (levels >= 2) inside.add(HousePrompt.stairLabel(stairType, stairPlace).lowercase(Locale.FRANCE))
         out.add("🏠 Intérieur" to inside.joinToString(" · "))
         if (cinema) out.add("🎬 Home cinéma" to (if (cinemaInLiving) "dans le séjour" else "pièce dédiée") + " · $cinemaSeats places · $cinemaLayout" +
             (if (cinemaScreen > 0) " · écran $cinemaScreen\"" else "") + " · budget ${HomeCinema.budgets.firstOrNull { it.first == cinemaBudget }?.second?.lowercase(Locale.FRANCE) ?: cinemaBudget}")
@@ -89,6 +97,8 @@ class HouseProgram(
         if (fence.isNotEmpty()) outside.add(if (fence == "haie") "haie autour" else "clôture")
         out.add("🌳 Extérieur" to outside.joinToString(" · "))
         out.add("🎨 Style" to (StylePresets.byId(style)?.label ?: "couleurs neutres") + if (furnish) " · meublée" else " · vide")
+        if (inspirations.isNotEmpty()) out.add("🖼️ Inspirations" to inspirations.groupBy { it.target }.entries.joinToString(" · ") { (t, l) ->
+            "${l.size} ${HouseInspi.targetLabel(t).lowercase(Locale.FRANCE)}" })
         return out
     }
 }
@@ -105,6 +115,12 @@ object HousePrompt {
     private fun dec(s: String): Float = s.replace(',', '.').toFloatOrNull() ?: 0f
 
     val orientations = listOf("sud", "sud-ouest", "ouest", "nord-ouest", "nord", "nord-est", "est", "sud-est")
+
+    val stairTypes = listOf("droit" to "Escalier droit", "suspendu" to "Escalier suspendu", "quart" to "Escalier quart tournant", "helico" to "Escalier hélicoïdal")
+    val stairPlaces = listOf("entree" to "Dans l'entrée", "sejour" to "Dans le séjour", "couloir" to "Dans le couloir")
+
+    fun stairLabel(type: String, place: String): String =
+        (stairTypes.firstOrNull { it.first == type }?.second ?: "Escalier") + " " + (stairPlaces.firstOrNull { it.first == place }?.second?.lowercase(Locale.FRANCE) ?: "")
 
     /** Cap (degrés, 0 = nord, sens horaire) d'une orientation. */
     fun bearing(o: String): Float = when (o) {
@@ -205,6 +221,24 @@ object HousePrompt {
             "haussmannien" to "haussmannien", "classique" to "haussmannien")
         styles.firstOrNull { has(it.first) }?.let { (_, id) -> p.style = id; got.add("🎨 Style ${StylePresets.byId(id)?.label}") }
         if (has("vide", "sans meubles", "non meublee")) p.furnish = false
+        // escalier : type et emplacement (« escalier hélicoïdal dans le séjour », « quart tournant dans l'entrée »…)
+        if (has("escalier")) {
+            if (!has("plain-pied", "plain pied", "plainpied")) p.levels = 2
+            val near = Regex("escaliers?([^.;]{0,70})").findAll(t).joinToString(" ") { it.value }
+            fun nearHas(vararg k: String) = k.any { near.contains(it) }
+            when {
+                nearHas("colimacon", "helicoidal", "helicoide", "en spirale", "spirale") -> p.stairType = "helico"
+                nearHas("quart tournant", "quart-tournant", "tournant", "en l ", "en l,", "deux quarts") -> p.stairType = "quart"
+                nearHas("suspendu", "flottant", "porte-a-faux", "porte a faux", "marches suspendues", "limon central") -> p.stairType = "suspendu"
+                nearHas("droit") -> p.stairType = "droit"
+            }
+            when {
+                nearHas("sejour", "salon", "piece de vie", "piece a vivre", "living") -> p.stairPlace = "sejour"
+                nearHas("couloir", "degagement", "fond du") -> p.stairPlace = "couloir"
+                nearHas("entree", "hall") -> p.stairPlace = "entree"
+            }
+            got.add("🪜 " + stairLabel(p.stairType, p.stairPlace))
+        }
         if (p.suite && p.bedrooms == 0) p.suite = false
         return p to got
     }

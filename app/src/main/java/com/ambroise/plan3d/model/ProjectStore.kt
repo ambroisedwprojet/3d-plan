@@ -7,6 +7,45 @@ import java.io.File
 import java.util.UUID
 
 object ProjectJson {
+    fun inspToJson(i: Inspiration): JSONObject = JSONObject().apply {
+        put("id", i.id)
+        put("file", i.file)
+        if (i.source != null) put("source", i.source)
+        put("palette", JSONArray().apply { for (c in i.palette) put(c) })
+        put("weights", JSONArray().apply { for (w in i.weights) put(w.toDouble()) })
+        put("tags", JSONArray().apply { for (t in i.tags) put(t) })
+        put("items", JSONArray().apply {
+            for (it in i.items) put(JSONObject().apply {
+                put("type", it.type); put("label", it.label); put("color", it.color); put("conf", it.confidence.toDouble())
+            })
+        })
+        put("analyzed", i.analyzed)
+        put("added", i.added)
+        i.ai?.let { a -> put("ai", JSONArray().apply { for (v in a) put(v.toDouble()) }) }
+    }
+
+    fun inspFromJson(i: JSONObject): Inspiration {
+        val pal = i.optJSONArray("palette") ?: JSONArray()
+        val ws = i.optJSONArray("weights") ?: JSONArray()
+        val tg = i.optJSONArray("tags") ?: JSONArray()
+        val its = i.optJSONArray("items") ?: JSONArray()
+        return Inspiration(
+            i.optString("id", UUID.randomUUID().toString()),
+            i.optString("file", ""),
+            if (i.has("source")) i.optString("source") else null,
+            IntArray(pal.length()) { pal.optInt(it) },
+            FloatArray(ws.length()) { ws.optDouble(it, 0.0).toFloat() },
+            List(tg.length()) { tg.optString(it) },
+            List(its.length()) {
+                val d = its.getJSONObject(it)
+                DetectedItem(d.optString("type", ""), d.optString("label", ""), d.optInt("color", 0), d.optDouble("conf", 0.0).toFloat())
+            },
+            i.optBoolean("analyzed", false),
+            i.optLong("added", System.currentTimeMillis()),
+            i.optJSONArray("ai")?.let { a -> FloatArray(a.length()) { a.optDouble(it, 0.0).toFloat() } }
+        )
+    }
+
     fun toJson(p: Project, withLevels: Boolean = true): JSONObject {
         val o = JSONObject()
         o.put("format", 1)
@@ -17,6 +56,9 @@ object ProjectJson {
         o.put("floorColor", p.floorColor)
         if (p.floorTexture != null) { o.put("floorTex", p.floorTexture); o.put("floorTexScale", p.floorTexScale.toDouble()) }
         if (p.wallTexture != null) { o.put("wallTex", p.wallTexture); o.put("wallTexScale", p.wallTexScale.toDouble()) }
+        p.facadeColor?.let { o.put("facadeColor", it) }
+        p.facadeTexture?.let { o.put("facadeTex", it) }
+        p.frameColor?.let { o.put("frameColor", it) }
         o.put("created", p.created)
         o.put("modified", p.modified)
         o.put("nextId", p.nextId)
@@ -124,24 +166,7 @@ object ProjectJson {
         }
         o.put("fixtures", fx)
         val insp = JSONArray()
-        for (i in p.inspirations) {
-            insp.put(JSONObject().apply {
-                put("id", i.id)
-                put("file", i.file)
-                if (i.source != null) put("source", i.source)
-                put("palette", JSONArray().apply { for (c in i.palette) put(c) })
-                put("weights", JSONArray().apply { for (w in i.weights) put(w.toDouble()) })
-                put("tags", JSONArray().apply { for (t in i.tags) put(t) })
-                put("items", JSONArray().apply {
-                    for (it in i.items) put(JSONObject().apply {
-                        put("type", it.type); put("label", it.label); put("color", it.color); put("conf", it.confidence.toDouble())
-                    })
-                })
-                put("analyzed", i.analyzed)
-                put("added", i.added)
-                i.ai?.let { a -> put("ai", JSONArray().apply { for (v in a) put(v.toDouble()) }) }
-            })
-        }
+        for (i in p.inspirations) insp.put(inspToJson(i))
         o.put("inspirations", insp)
         o.put("palette", JSONArray().apply { for (c in p.palette) put(c) })
         val names = JSONObject()
@@ -174,6 +199,9 @@ object ProjectJson {
         val p = Project(o.optString("id", UUID.randomUUID().toString()), o.optString("name", "Projet"))
         p.wallHeight = o.optDouble("wallHeight", 2.5).toFloat()
         p.wallColor = o.optInt("wallColor", p.wallColor)
+        if (o.has("facadeColor")) p.facadeColor = o.optInt("facadeColor")
+        if (o.has("facadeTex")) p.facadeTexture = o.optString("facadeTex")
+        if (o.has("frameColor")) p.frameColor = o.optInt("frameColor")
         p.floorColor = o.optInt("floorColor", p.floorColor)
         if (o.has("floorTex")) p.floorTexture = o.optString("floorTex")
         p.floorTexScale = o.optDouble("floorTexScale", 0.6).toFloat()
@@ -310,30 +338,7 @@ object ProjectJson {
             )
         }
         val insp = o.optJSONArray("inspirations") ?: JSONArray()
-        for (k in 0 until insp.length()) {
-            val i = insp.getJSONObject(k)
-            val pal = i.optJSONArray("palette") ?: JSONArray()
-            val ws = i.optJSONArray("weights") ?: JSONArray()
-            val tg = i.optJSONArray("tags") ?: JSONArray()
-            val its = i.optJSONArray("items") ?: JSONArray()
-            p.inspirations.add(
-                Inspiration(
-                    i.optString("id", UUID.randomUUID().toString()),
-                    i.optString("file", ""),
-                    if (i.has("source")) i.optString("source") else null,
-                    IntArray(pal.length()) { pal.optInt(it) },
-                    FloatArray(ws.length()) { ws.optDouble(it, 0.0).toFloat() },
-                    List(tg.length()) { tg.optString(it) },
-                    List(its.length()) {
-                        val d = its.getJSONObject(it)
-                        DetectedItem(d.optString("type", ""), d.optString("label", ""), d.optInt("color", 0), d.optDouble("conf", 0.0).toFloat())
-                    },
-                    i.optBoolean("analyzed", false),
-                    i.optLong("added", System.currentTimeMillis()),
-                    i.optJSONArray("ai")?.let { a -> FloatArray(a.length()) { a.optDouble(it, 0.0).toFloat() } }
-                )
-            )
-        }
+        for (k in 0 until insp.length()) p.inspirations.add(inspFromJson(insp.getJSONObject(k)))
         val pp = o.optJSONArray("palette")
         if (pp != null) for (k in 0 until pp.length()) p.palette.add(pp.optInt(k))
         val names = o.optJSONObject("roomNames")

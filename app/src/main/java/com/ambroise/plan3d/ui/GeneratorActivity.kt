@@ -28,6 +28,16 @@ import com.ambroise.plan3d.model.HousePrompt
 import com.ambroise.plan3d.model.HouseVariant
 import com.ambroise.plan3d.model.ProjectStore
 import com.ambroise.plan3d.model.StylePresets
+import com.ambroise.plan3d.model.AiStyle
+import com.ambroise.plan3d.model.GenInspiration
+import com.ambroise.plan3d.model.HouseInspi
+import com.ambroise.plan3d.model.Inspiration
+import com.ambroise.plan3d.model.RoomLooks
+import com.ambroise.plan3d.inspi.GeneratorInbox
+import com.ambroise.plan3d.inspi.InspirationAnalyzer
+import com.ambroise.plan3d.inspi.InspirationImporter
+import android.graphics.Bitmap
+import android.net.Uri
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -59,6 +69,7 @@ class GeneratorActivity : Activity() {
     private fun dp(v: Int) = Ui.dp(this, v)
 
     companion object {
+        private const val REQ_GALLERY = 51
         const val EXAMPLE = "Maison plain-pied de 140 m² avec 4 chambres dont une suite parentale avec dressing, cuisine ouverte avec îlot, 2 salles de bain, " +
             "un bureau, un garage, un home cinéma 7.1.4 pour 8 personnes avec écran 120 pouces, terrain 25 x 40, piscine 8 x 4, terrasse, haie, séjour plein sud, style scandinave."
     }
@@ -66,6 +77,7 @@ class GeneratorActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = ProjectStore(this)
+        prog.inspirations.addAll(GeneratorInbox.load(this))
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Palette.BG) }
         val bar = Ui.row(this).apply { setBackgroundColor(Palette.BAR); setPadding(dp(8), 0, dp(10), 0) }
         bar.addView(Ui.button(this, "‹  Retour", Ui.Style.DARK) { finish() }, Ui.lp(-2, dp(44)).apply { leftMargin = dp(6) })
@@ -124,6 +136,13 @@ class GeneratorActivity : Activity() {
     override fun onPause() { preview.onPause(); super.onPause() }
     override fun onDestroy() { closed = true; worker.shutdownNow(); super.onDestroy() }
 
+    /** Retour après un partage Pinterest « Pour générer une maison » : on reprend les nouvelles images. */
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        for (g in GeneratorInbox.load(this)) if (prog.inspirations.none { it.insp.id == g.insp.id }) prog.inspirations.add(g)
+        buildPanel()
+    }
+
     // ================================================================== fiche
 
     private fun add(v: View, top: Int = 8) = panel.addView(v, Ui.lp(-1, -2).apply { topMargin = dp(top) })
@@ -170,8 +189,20 @@ class GeneratorActivity : Activity() {
         }
         add(Ui.text(this, "Tout est réglable ci-dessous avant de générer.", 12.5f, Palette.TEXT_SOFT), 6)
 
+        inspirationsPanel()
+
         section("🏠 Intérieur")
         chips(listOf("1" to "Plain-pied", "2" to "Avec étage"), prog.levels.toString(), 2) { prog.levels = it.toInt() }
+        if (prog.levels >= 2) {
+            add(Ui.text(this, "🪜 Escalier", 14f, Palette.TEXT, true), 10)
+            chips(HousePrompt.stairTypes.map { it.first to it.second.removePrefix("Escalier ").replaceFirstChar { c -> c.titlecase(Locale.FRANCE) } }, prog.stairType, 2) { prog.stairType = it }
+            chips(HousePrompt.stairPlaces, prog.stairPlace, 3) { prog.stairPlace = it }
+            add(Ui.text(this, when (prog.stairPlace) {
+                "sejour" -> "Contre le mur du bout du séjour, il arrive sur le palier de l'étage."
+                "couloir" -> "Dans un hall ouvert sur le couloir, l'entrée reste à part."
+                else -> "Dans l'entrée, à côté de la porte : il arrive sur le palier de l'étage."
+            }, 12f, Palette.TEXT_SOFT), 2)
+        }
         stepper("Surface habitable", if (prog.area <= 0f) "auto" else "${prog.area.toInt()} m²", { prog.area = if (prog.area <= 70f) 0f else prog.area - 10f }, { prog.area = if (prog.area <= 0f) 80f else (prog.area + 10f).coerceAtMost(400f) })
         stepper("Chambres", "${prog.bedrooms}", { prog.bedrooms = (prog.bedrooms - 1).coerceAtLeast(0) }, { prog.bedrooms = (prog.bedrooms + 1).coerceAtMost(8) })
         stepper("Salles de bain (hors suite)", "${prog.bathrooms}", { prog.bathrooms = (prog.bathrooms - 1).coerceAtLeast(0) }, { prog.bathrooms = (prog.bathrooms + 1).coerceAtMost(4) })
@@ -222,6 +253,171 @@ class GeneratorActivity : Activity() {
         val gen = Ui.button(this, "✨  Générer 3 plans", Ui.Style.PRIMARY) { generate() }
         panel.addView(gen, Ui.lp(-1, dp(52)).apply { topMargin = dp(20) })
         add(Ui.text(this, "Une base d'aménagement à retravailler, pas un plan d'architecte : pas de calcul de structure ni de vérification des normes.", 11.5f, Palette.TEXT_SOFT), 10)
+    }
+
+    // ================================================================== inspirations
+
+    private val thumbs = HashMap<String, Bitmap?>()
+    private var importing: String? = null
+
+    private fun thumb(i: Inspiration): Bitmap? = thumbs.getOrPut(i.id) { InspirationImporter.loadBitmap(this, i, 260) }
+
+    private fun saveInbox() = GeneratorInbox.save(this, prog.inspirations)
+
+    private fun inspirationsPanel() {
+        section("🖼️ Inspirations (Pinterest, galerie…)")
+        add(Ui.text(this, "Dans Pinterest, « Partager » une épingle ou un tableau → Plan 3D → « Pour générer une maison ». " +
+            "Ou colle un lien ici. Chaque image sert à l'extérieur (façade, menuiseries, terrasse, piscine, haie) ou à une pièce (couleurs, sol, meubles repérés).",
+            12.5f, Palette.TEXT_SOFT), 4)
+        row(Ui.button(this, "📌  Lien Pinterest") { askLink() }, Ui.button(this, "🖼️  Galerie") { pickGallery() }, Ui.button(this, "📚  Mes inspis") { pickSaved() })
+        importing?.let { add(Ui.text(this, "⏳ $it", 13f, Palette.ACCENT, true), 6) }
+        for (g in prog.inspirations.toList()) {
+            val r = Ui.row(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = Ui.rounded(Palette.BG, dp(12).toFloat(), Palette.LINE, dp(1))
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+            }
+            r.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = Ui.rounded(Palette.PLAN_BG, dp(8).toFloat())
+                clipToOutline = true
+                setImageBitmap(thumb(g.insp))
+            }, Ui.lp(dp(76), dp(76)))
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(4), 0) }
+            col.addView(Ui.button(this, (HouseInspi.targets.firstOrNull { it.first == g.target }?.second ?: g.target) + "  ▾", Ui.Style.CHIP_ON) { chooseTarget(g) }.apply { textSize = 12.5f },
+                Ui.lp(-2, dp(36)))
+            col.addView(Ui.text(this, describeOne(g), 12f, Palette.TEXT_SOFT).apply { maxLines = 2 }, Ui.lp(-1, -2).apply { topMargin = dp(4) })
+            r.addView(col, Ui.lp(0, -2, 1f))
+            r.addView(Ui.button(this, "✕", Ui.Style.CHIP) { prog.inspirations.remove(g); saveInbox(); buildPanel() }, Ui.lp(dp(44), dp(40)))
+            add(r, 6)
+        }
+        if (prog.inspirations.isNotEmpty()) {
+            val lines = HouseInspi.describe(prog.inspirations)
+            if (lines.isNotEmpty()) {
+                val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Ui.rounded(Palette.ACCENT_SOFT, dp(12).toFloat()); setPadding(dp(12), dp(8), dp(12), dp(8)) }
+                c.addView(Ui.text(this, "Ce que je vais reprendre :", 13.5f, Palette.TEXT, true))
+                for (u in lines) c.addView(Ui.text(this, u, 13f, Palette.TEXT))
+                add(c, 8)
+            }
+            row(Ui.button(this, "🗑️  Tout retirer") { prog.inspirations.clear(); saveInbox(); buildPanel() })
+        }
+    }
+
+    private fun describeOne(g: GenInspiration): String {
+        if (!g.insp.analyzed) return "Analyse en attente"
+        if (g.target == "exterieur") return HouseInspi.exterior(listOf(GenInspiration(g.insp, "exterieur")))?.describe() ?: "Extérieur"
+        val style = AiStyle.describe(g.insp.ai) ?: RoomLooks.fromInspirations(listOf(g.insp), emptyList())?.label ?: ""
+        val items = g.insp.items.filter { it.confidence >= 0.45f }.take(3).joinToString(", ") { it.label.lowercase(Locale.FRANCE) }
+        return listOf(style, items).filter { it.isNotEmpty() }.joinToString(" · ")
+    }
+
+    private fun chooseTarget(g: GenInspiration) {
+        Ui.dialog(this).setTitle("Cette image inspire…")
+            .setItems(HouseInspi.targets.map { it.second }.toTypedArray()) { _, k -> g.target = HouseInspi.targets[k].first; saveInbox(); buildPanel() }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    /** Importe (réseau ou fichiers) puis analyse en arrière-plan, et ajoute au générateur. */
+    private fun runImport(message: String, block: () -> List<Inspiration>) {
+        if (importing != null) { Ui.toast(this, "Un import est déjà en cours"); return }
+        importing = message
+        buildPanel()
+        worker.execute {
+            var error: String? = null
+            val added = try { block() } catch (e: Exception) { error = e.message; emptyList() }
+            for ((k, a) in added.withIndex()) {
+                if (!a.analyzed) {
+                    main.post { if (!closed) { importing = "Analyse ${k + 1} / ${added.size} : couleurs, matières, meubles…"; buildPanel() } }
+                    InspirationAnalyzer.analyze(this, a)
+                }
+            }
+            main.post {
+                if (closed) return@post
+                importing = null
+                for (a in added) if (prog.inspirations.none { it.insp.id == a.id }) prog.inspirations.add(GenInspiration(a, HouseInspi.guessTarget(a)))
+                saveInbox()
+                Ui.toast(this, when {
+                    added.isNotEmpty() -> "${added.size} inspiration${if (added.size > 1) "s" else ""} ajoutée${if (added.size > 1) "s" else ""}"
+                    error != null -> "Impossible de récupérer l'image ($error)"
+                    else -> "Aucune image trouvée sur cette page"
+                })
+                buildPanel()
+            }
+        }
+    }
+
+    private fun askLink() {
+        val e = Ui.edit(this).apply {
+            hint = "https://pin.it/…  ou un lien de tableau Pinterest"
+            inputType = InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val clip = (getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager)?.primaryClip
+        val pasted = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString() else null
+        pasted?.let { InspirationImporter.extractUrl(it) }?.let { e.setText(it) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0); addView(e) }
+        box.addView(Ui.text(this, "Épingle : son image. Tableau : jusqu'à 12 images du tableau.", 12f, Palette.TEXT_SOFT), Ui.lp(-1, -2).apply { topMargin = dp(6) })
+        Ui.dialog(this).setTitle("📌  Lien Pinterest (ou autre site)").setView(box)
+            .setPositiveButton("Importer") { _, _ ->
+                val url = InspirationImporter.extractUrl(e.text.toString())
+                if (url == null) Ui.toast(this, "Ce n'est pas un lien") else runImport("Récupération des images…") { InspirationImporter.fromLink(this, url) }
+            }
+            .setNegativeButton("Annuler", null).show()
+    }
+
+    private fun pickGallery() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(i, REQ_GALLERY)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_GALLERY || resultCode != RESULT_OK) return
+        val uris = ArrayList<Uri>()
+        val clip = data?.clipData
+        if (clip != null) for (k in 0 until clip.itemCount) clip.getItemAt(k).uri?.let { uris.add(it) } else data?.data?.let { uris.add(it) }
+        if (uris.isNotEmpty()) runImport("Import de ${uris.size} image${if (uris.size > 1) "s" else ""}…") { uris.mapNotNull { InspirationImporter.fromUri(this, it, "galerie") } }
+    }
+
+    /** Inspirations déjà enregistrées dans tes projets. */
+    private fun pickSaved() {
+        val all = LinkedHashMap<String, Inspiration>()
+        for (p in store.list()) for (i in p.inspirations) if (InspirationImporter.file(this, i).exists() && prog.inspirations.none { it.insp.id == i.id }) all.putIfAbsent(i.id, i)
+        val list = all.values.sortedByDescending { it.added }.take(60)
+        if (list.isEmpty()) { Ui.toast(this, "Pas encore d'inspiration dans tes projets"); return }
+        val chosen = HashSet<String>()
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(6), dp(12), dp(6)) }
+        for (rowItems in list.chunked(4)) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (i in rowItems) {
+                val iv = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setImageBitmap(thumb(i))
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                    background = Ui.rounded(Palette.BG, dp(8).toFloat(), Palette.LINE, dp(1))
+                }
+                iv.setOnClickListener {
+                    if (!chosen.add(i.id)) chosen.remove(i.id)
+                    iv.background = if (i.id in chosen) Ui.rounded(Palette.ACCENT_SOFT, dp(8).toFloat(), Palette.ACCENT, dp(4)) else Ui.rounded(Palette.BG, dp(8).toFloat(), Palette.LINE, dp(1))
+                }
+                r.addView(iv, Ui.lp(0, dp(110), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            }
+            repeat(4 - rowItems.size) { r.addView(View(this), Ui.lp(0, dp(110), 1f)) }
+            grid.addView(r)
+        }
+        val sc = ScrollView(this).apply { addView(grid) }
+        Ui.dialog(this).setTitle("📚  Choisis des inspirations").setView(sc)
+            .setPositiveButton("Ajouter") { _, _ ->
+                val picked = list.filter { it.id in chosen }
+                if (picked.isNotEmpty()) runImport("Ajout de ${picked.size} inspiration${if (picked.size > 1) "s" else ""}…") { picked }
+            }
+            .setNegativeButton("Annuler", null).show()
     }
 
     private fun read() {

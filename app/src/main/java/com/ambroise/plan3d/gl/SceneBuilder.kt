@@ -322,11 +322,14 @@ object SceneBuilder {
         val styles = faces.map { p.styleOf(it, li) }
         val anyStyle = styles.any { it != null }
         /** Finition du côté d'un mur : style de la pièce qui s'y trouve, sinon celle du projet. */
+        val facade = p.hasFacade && !p.exterior
         fun sideFinish(q: Vec2): Finish {
-            if (!anyStyle) return p.wallFinish(null)
-            for (i in faces.indices) if (styles[i]?.hasWalls == true && Geo.pointInPolygon(q, faces[i].points)) return p.wallFinish(styles[i])
-            return p.wallFinish(null)
+            if (!anyStyle && !facade) return p.wallFinish(null)
+            for (i in faces.indices) if (Geo.pointInPolygon(q, faces[i].points)) return if (styles[i]?.hasWalls == true) p.wallFinish(styles[i]) else p.wallFinish(null)
+            // côté extérieur d'un mur : la façade
+            return if (facade) p.facadeFinish() else p.wallFinish(null)
         }
+        val frame = p.frameColor ?: 0xFFFFFFFF.toInt()
 
         // Murs, découpés autour des portes et fenêtres
         for (w in walls) {
@@ -385,13 +388,20 @@ object SceneBuilder {
                 if (o.type == OpeningType.WINDOW) {
                     val gy1 = min(top, cutH)
                     if (gy1 > bottom) {
-                        piece(s0, s1, bottom, bottom + 0.03f, 0xFFFFFFFF.toInt(), 1f, w.thickness + 0.04f)
+                        piece(s0, s1, bottom, bottom + 0.03f, frame, 1f, w.thickness + 0.04f)
+                        // cadre de la fenêtre (côtés et linteau)
+                        if (p.frameColor != null) {
+                            piece(s0, s0 + 0.05f, bottom, gy1, frame, 1f, 0.07f)
+                            piece(s1 - 0.05f, s1, bottom, gy1, frame, 1f, 0.07f)
+                            piece(s0, s1, gy1 - 0.05f, gy1, frame, 1f, 0.07f)
+                            if (s1 - s0 > 1.6f) piece((s0 + s1) / 2f - 0.025f, (s0 + s1) / 2f + 0.025f, bottom, gy1, frame, 1f, 0.06f)
+                        }
                         piece(s0, s1, bottom, gy1, 0xFF9EC9DE.toInt(), 0.35f, 0.02f)
                     }
                 } else {
                     val leafTop = min(top, cutH)
-                    piece(s0, s0 + 0.04f, 0f, leafTop, 0xFFFFFFFF.toInt(), 1f, w.thickness + 0.02f)
-                    piece(s1 - 0.04f, s1, 0f, leafTop, 0xFFFFFFFF.toInt(), 1f, w.thickness + 0.02f)
+                    piece(s0, s0 + 0.04f, 0f, leafTop, frame, 1f, w.thickness + 0.02f)
+                    piece(s1 - 0.04f, s1, 0f, leafTop, frame, 1f, w.thickness + 0.02f)
                 }
                 cursor = max(cursor, s1)
             }
