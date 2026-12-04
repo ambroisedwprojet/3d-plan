@@ -11,6 +11,7 @@ fun main() {
     generateur()
     llm()
     corpus()
+    revue()
 }
 
 fun programme() {
@@ -129,4 +130,25 @@ fun corpus() {
         missed.entries.sortedByDescending { it.value }.take(10).joinToString { "${it.key} ${it.value}" })
     check("corpus : ≥ 95 % des champs attendus", ok * 100 >= total * 95)
     check("3 textes de référence : 100 % des champs couverts par les règles", refFails == 0)
+}
+
+/** Faux positifs et cas relevés à la relecture. */
+fun revue() {
+    check("« garage pour deux voitures » ne change pas les chambres", HousePrompt.parse("Villa plain-pied, garage pour deux voitures, piscine").first.bedrooms == 3)
+    check("« pour 4 personnes » → 2 chambres", HousePrompt.parse("chalet pour 4 personnes").first.bedrooms == 2)
+    check("« sa salle d'eau » de la suite n'est pas celle des enfants", !HousePrompt.parse("suite parentale avec sa salle d'eau et son dressing").first.kidsBathroom)
+    val first = HousePrompt.parse("maison avec patio, toit plat").first
+    check("envies notées", first.wishes.size == 2)
+    val again = HousePrompt.parse("maison 3 chambres", first).first
+    check("relecture : « Patio » effacé du texte disparaît, le toit plat (resté dans la fiche) reste (${again.wishes})",
+        again.wishes.none { it.contains("Patio") } && again.wishes.size == 1 && again.roof == "plat")
+    val mono = HousePrompt.parse("toit monopente", first).first
+    check("changer de toit : une seule envie de toit (${mono.wishes})", mono.wishes.count { it.startsWith("Toit") } == 1)
+    check("IA : les envies viennent de la réponse seule", HouseLLM.parseResponse("""{"bedrooms":3,"wishes":[]}""", first)?.wishes?.none { it.contains("Patio") } == true)
+    check("HTTP 400 clé invalide → clé refusée", HouseLLM.failure(400, """{"error":{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}""") == "clé refusée")
+    check("HTTP 400 autre → requête refusée", HouseLLM.failure(400, """{"error":{"status":"INVALID_ARGUMENT","message":"schema"}}""").startsWith("requête refusée"))
+    check("HTTP 403 → clé refusée", HouseLLM.failure(403, "") == "clé refusée")
+    check("HTTP 429 → quota", HouseLLM.failure(429, "").startsWith("quota"))
+    val gc = HouseLLM.buildRequest("x", HouseProgram()).getJSONObject("generationConfig")
+    check("IA : réflexion coupée pour répondre vite", gc.optJSONObject("thinkingConfig")?.optInt("thinkingBudget", -1) == 0)
 }

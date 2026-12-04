@@ -202,6 +202,8 @@ object HousePrompt {
 
     fun parse(text: String, base: HouseProgram = HouseProgram()): Pair<HouseProgram, List<String>> {
         val p = base.copy()
+        // les envies « pas encore possibles » viennent du texte seul : on repart de zéro à chaque lecture
+        p.wishes.clear()
         val got = ArrayList<String>()
         var t = FurnitureCatalog.norm(text).replace('×', 'x').replace("’", "'").replace("m2", "m²")
         t = " " + t.replace(Regex("\\s+"), " ") + " "
@@ -247,8 +249,8 @@ object HousePrompt {
             !Regex("chambres? dont").containsMatchIn(t)) p.bedrooms = (p.bedrooms + 1).coerceAtMost(8)
         // « pour 4 personnes », « on est 5 », « famille de 6 » : un couple partage une chambre
         if (explicitBeds == null && !Regex("\\b[tf][2-8]\\b").containsMatchIn(t))
-            Regex("(?:pour|on est|nous sommes|famille de)\\s*$NUM(?:\\s*personnes)?").find(t)?.let { m ->
-                val n = num(m.groupValues[1]); if (n >= 2) { p.bedrooms = ((n - 1) / 2 + 1).coerceIn(1, 6); got.add("🛏️ ${p.bedrooms} chambre${if (p.bedrooms > 1) "s" else ""} pour $n personnes") }
+            Regex("pour\\s*$NUM\\s*(?:personnes|pers\\b)|(?:on est|nous sommes|famille de)\\s*$NUM").find(t)?.let { m ->
+                val n = num(m.groupValues[1].ifEmpty { m.groupValues[2] }); if (n >= 2) { p.bedrooms = ((n - 1) / 2 + 1).coerceIn(1, 6); got.add("🛏️ ${p.bedrooms} chambre${if (p.bedrooms > 1) "s" else ""} pour $n personnes") }
             }
         if (p.bedrooms > 0) got.add("🛏️ ${p.bedrooms} chambre${if (p.bedrooms > 1) "s" else ""}" + if (p.suite) " dont une suite parentale" else "")
         Regex("$NUM\\s*(?:salles? de bains?|sdb|salles? d'?eau|salles? de douche)").find(t)?.let { m ->
@@ -342,7 +344,7 @@ object HousePrompt {
         if (Regex("(?:chambres?|enfants?|ados)[^.;,]{0,30}(?:a l'etage|en haut|au premier)").containsMatchIn(t) && !has("plain-pied", "plain pied")) {
             p.kidsLevel = 1; p.levels = 2; got.add("🛏️ Chambres à l'étage")
         }
-        if (Regex("(?:leurs? |sa )(?:propres? )?(?:salles? d'eau|salles? de bains?|sdb)|salles? (?:d'eau|de bains?) (?:pour|des) (?:les )?enfants").containsMatchIn(t)) { p.kidsBathroom = true; got.add("🛁 Salle d'eau des enfants") }
+        if (Regex("(?:leurs? )(?:propres? )?(?:salles? d'eau|salles? de bains?|sdb)|salles? (?:d'eau|de bains?) (?:pour|des) (?:les )?enfants").containsMatchIn(t)) { p.kidsBathroom = true; got.add("🛁 Salle d'eau des enfants") }
         // équipements et maison
         if (has("debordement")) { p.pool = true; p.poolInfinity = true; got.add("🏊 Piscine à débordement") }
         if (no("sauna")) p.sauna = false else if (has("sauna")) { p.sauna = true; got.add("🧖 Sauna") }

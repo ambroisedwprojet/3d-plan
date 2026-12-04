@@ -118,10 +118,22 @@ object HouseLLM {
         return JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instructions))))
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", user)))))
-            .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("responseSchema", schema).put("temperature", 0.2))
+            .put("generationConfig", JSONObject().put("responseMimeType", "application/json").put("responseSchema", schema).put("temperature", 0.2)
+                // pas de « réflexion » : réponse en quelques secondes au lieu de plusieurs dizaines
+                .put("thinkingConfig", JSONObject().put("thinkingBudget", 0)))
     }
 
     // ------------------------------------------------------------------ réponse
+
+    /** Raison lisible d'un échec HTTP de Gemini ([body] = corps de l'erreur, peut être vide). */
+    fun failure(code: Int, body: String): String = when {
+        code == 429 -> "quota atteint, réessaie plus tard"
+        code == 401 || code == 403 -> "clé refusée"
+        code == 400 && (body.contains("API_KEY_INVALID") || body.contains("API key not valid")) -> "clé refusée"
+        code == 400 -> "requête refusée par le service"
+        code >= 500 -> "service indisponible ($code)"
+        else -> "erreur du service ($code)"
+    }
 
     /** Le JSON du programme, qu'on reçoive la réponse HTTP complète de Gemini ou le JSON seul (éventuellement entre ```json```). */
     private fun payload(raw: String): JSONObject? {
@@ -155,6 +167,7 @@ object HouseLLM {
         val wishes = ArrayList<String>()
         o.optJSONArray("wishes")?.let { a -> for (i in 0 until a.length()) a.optString(i).trim().take(120).takeIf { it.isNotEmpty() }?.let { wishes.add(it) } }
         if (applied == 0 && understood.isEmpty() && wishes.isEmpty()) return null
+        p.wishes.clear()
         if (p.doubleGarage) p.garage = true
         if (p.suite && p.bedrooms == 0) p.suite = false
         for (w in wishes) if (w !in p.wishes) p.wishes.add(w)
