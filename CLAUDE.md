@@ -36,7 +36,7 @@ cinéma, générer une maison à partir d'un texte et la visiter en mode cinéma
   `sdk.dir=C\:\\Users\\<utilisateur>\\AppData\\Local\\Android\\Sdk` (fichier ignoré par git).
 - La CI (`.github/workflows/build.yml`) a deux jobs : `build` (APK signé + release) et `tests` (scénarios, en parallèle).
 - **Numéro de version** : `versionCode` = numéro du prochain run GitHub Actions (= N de `build-N`), `versionName` en
-  `0.x.y`. Dernière livraison : `versionCode 19`, `0.15.0` (build-19). Vérifier le dernier run avant de choisir :
+  `0.x.y`. Dernière livraison : `versionCode 20`, `0.16.0` (build-20). Vérifier le dernier run avant de choisir :
   `gh run list --limit 1`.
 - Livraison complète : commande `/livrer` (bump de version, README, commit, push, attente de la CI, téléchargement et
   vérification de l'APK).
