@@ -2,8 +2,6 @@ package com.ambroise.plan3d.scenarios.t13
 
 import com.ambroise.plan3d.gl.*
 import com.ambroise.plan3d.model.*
-import java.awt.image.BufferedImage
-import javax.imageio.ImageIO
 import kotlin.math.*
 
 var fails = 0
@@ -45,7 +43,9 @@ fun main() {
     check("hiver : soleil plus bas (${w.elevation.toInt()}° contre ${noon.elevation.toInt()}°)", w.elevation < noon.elevation - 30f)
     // nuancier : chaque moment, ciel + mur blanc + sol bois + lampe
     val W = 7 * 140; val H = 300
-    val img = BufferedImage(W, H, BufferedImage.TYPE_INT_RGB)
+    // nuancier calculé en mémoire (les classes d'image de Java ne sont pas disponibles avec android.jar)
+    val img = IntArray(W * H)
+    fun IntArray.setRGB(x: Int, y: Int, c: Int) { this[y * W + x] = c }
     for ((k, m) in Sky.moments.withIndex()) {
         val a = Sky.at(lat, lon, 6, hours[k], 0f)
         for (y in 0 until 150) for (x in 0 until 140) {
@@ -58,6 +58,6 @@ fun main() {
         for (y in 150 until 230) for (x in 0 until 140) img.setRGB(k * 140 + x, y, rgb(wall))
         for (y in 230 until H) for (x in 0 until 140) img.setRGB(k * 140 + x, y, rgb(floor))
     }
-    ImageIO.write(img, "png", java.io.File.createTempFile("ciel", ".png").also { it.deleteOnExit() })
+    check("nuancier calculé", img.any { it != 0 })
     println(if (fails == 0) "TOUS LES TESTS LUMIÈRE PASSENT" else "$fails ÉCHEC(S)")
 }
