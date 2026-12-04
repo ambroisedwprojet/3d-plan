@@ -1,0 +1,26 @@
+{
+ "levels": 1,
+ "bedrooms": 2,
+ "suite": false,
+ "bathrooms": 1,
+ "stove": true,
+ "sauna": true,
+ "budget": "econome",
+ "roof": "monopente",
+ "facadeText": "bardage bois",
+ "terraceMaterial": "bois",
+ "area": 70,
+ "understood": [
+  {
+   "label": "🛏️ 2 chambres",
+   "reason": "pour 4 personnes"
+  },
+  {
+   "label": "💶 Budget maîtrisé",
+   "reason": "« pas trop cher » : maison compacte"
+  }
+ ],
+ "wishes": [
+  "Style montagne moderne"
+ ]
+}

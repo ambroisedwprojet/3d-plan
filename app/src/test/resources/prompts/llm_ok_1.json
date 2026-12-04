@@ -1,0 +1,15 @@
+{
+ "candidates": [
+  {
+   "content": {
+    "role": "model",
+    "parts": [
+     {
+      "text": "{\"area\": 140, \"levels\": 2, \"bedrooms\": 3, \"suite\": true, \"suiteLevel\": 0, \"kidsLevel\": 1, \"kidsBathroom\": true, \"offices\": 2, \"openKitchen\": true, \"garden\": \"sud\", \"terrace\": true, \"terraceMaterial\": \"bois\", \"pool\": true, \"poolInfinity\": true, \"slope\": true, \"understood\": [{\"label\": \"📐 140 m² habitables\", \"reason\": \"\"}, {\"label\": \"💻 2 bureaux\", \"reason\": \"vous télétravaillez tous les deux\"}, {\"label\": \"🛏️ 3 chambres dont une suite\", \"reason\": \"suite parentale + deux chambres d'enfants\"}, {\"label\": \"🏠 Avec étage\", \"reason\": \"chambres d'enfants à l'étage\"}], \"wishes\": [\"Bureaux au calme, loin du salon\", \"Maison lumineuse : grandes baies au sud\"]}"
+     }
+    ]
+   },
+   "finishReason": "STOP"
+  }
+ ]
+}

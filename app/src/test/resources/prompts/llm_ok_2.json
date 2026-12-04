@@ -1,0 +1,13 @@
+{
+ "candidates": [
+  {
+   "content": {
+    "parts": [
+     {
+      "text": "{\"levels\": 1, \"bedrooms\": 3, \"openKitchen\": true, \"island\": true, \"pantry\": true, \"entryHall\": true, \"garage\": true, \"doubleGarage\": true, \"garageAttached\": true, \"facadeText\": \"bardage bois brûlé\", \"style\": \"minimaliste\", \"terrace\": true, \"understood\": [{\"label\": \"🍳 Îlot central\", \"reason\": \"\"}, {\"label\": \"🚗 Garage double intégré\", \"reason\": \"\"}], \"wishes\": [\"Maison en L autour d'un patio abrité du vent\", \"Grandes baies vitrées\", \"Le salon ne se voit pas depuis l'entrée\"]}"
+     }
+    ]
+   }
+  }
+ ]
+}

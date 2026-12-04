@@ -9,6 +9,7 @@ fun check(name: String, ok: Boolean) { println((if (ok) "ok   " else "FAIL ") + 
 fun main() {
     programme()
     generateur()
+    llm()
 }
 
 fun programme() {
@@ -53,4 +54,38 @@ fun generateur() {
     check("programme chargé : au moins une variante", d.isNotEmpty())
     val f = HouseGen.generate(HouseProgram(levels = 2, bedrooms = 4, offices = 2, pantry = true, entryHall = true, kidsBathroom = true, suiteLevel = 0, kidsLevel = 1).normalize())
     check("à étage chargé : 3 variantes", f.size == 3)
+}
+
+fun res(n: String) = Thread.currentThread().contextClassLoader.getResource("prompts/$n")!!.readText()
+
+fun llm() {
+    val r1 = HouseLLM.parseResponse(res("llm_ok_1.json"), HouseProgram())
+    check("IA texte 1 : 140 m², 2 bureaux, suite RDC, enfants étage, débordement, terrasse bois, sud",
+        r1 != null && r1.program.area == 140f && r1.program.offices == 2 && r1.program.suiteLevel == 0 && r1.program.kidsLevel == 1 && r1.program.kidsBathroom &&
+            r1.program.poolInfinity && r1.program.terraceMaterial == "bois" && r1.program.garden == "sud" && r1.program.levels == 2)
+    check("IA texte 1 : déduction affichée (${r1?.understood})", r1 != null && r1.understood.any { it.contains("2 bureaux") && it.contains("télétravaillez") })
+    check("IA texte 1 : pente en souhait", r1 != null && r1.wishes.any { it.contains("pente") } && r1.program.wishes.any { it.contains("pente") })
+    val r2 = HouseLLM.parseResponse(res("llm_ok_2.json"), HouseProgram())
+    check("IA texte 2 : îlot, cellier, hall, garage double, façade, forme en L en souhait",
+        r2 != null && r2.program.island && r2.program.pantry && r2.program.entryHall && r2.program.doubleGarage && r2.program.facadeText.contains("bois") && r2.wishes.any { it.contains("L") })
+    val r3 = HouseLLM.parseResponse(res("llm_ok_3.json"), HouseProgram())
+    check("IA texte 3 : 2 chambres, poêle, sauna, économe, monopente en souhait",
+        r3 != null && r3.program.bedrooms == 2 && r3.program.stove && r3.program.sauna && r3.program.budget == "econome" && r3.wishes.any { it.contains("monopente", true) })
+    val rb = HouseLLM.parseResponse(res("llm_bad_bounds.json"), HouseProgram())
+    check("IA : bornes", rb != null && rb.program.bedrooms == 8 && rb.program.area == 30f && rb.program.garden == "sud" && rb.program.stairType == "droit" &&
+        rb.program.offices == 4 && rb.program.poolW == 25f)
+    check("IA : bloc ```json``` accepté", HouseLLM.parseResponse(res("llm_fenced.json"), HouseProgram())?.program?.garage == true)
+    check("IA : réponse illisible → null", HouseLLM.parseResponse(res("llm_garbage.txt"), HouseProgram()) == null)
+    check("IA : réponse vide → null", HouseLLM.parseResponse("", HouseProgram()) == null)
+    check("IA : type faux ignoré", HouseLLM.parseResponse("""{"bedrooms":"beaucoup","pool":true}""", HouseProgram())?.program?.let { it.bedrooms == 3 && it.pool } == true)
+    val base = HouseProgram(levels = 2); val r4 = HouseLLM.parseResponse("""{"pool":true}""", base)
+    check("IA : champs absents conservés", r4 != null && r4.program.levels == 2 && r4.program.pool && base.pool == false)
+    val req = HouseLLM.buildRequest("maison 3 chambres", HouseProgram())
+    check("IA : requête JSON contrainte", req.getJSONObject("generationConfig").getString("responseMimeType") == "application/json" &&
+        req.getJSONObject("generationConfig").getJSONObject("responseSchema").getJSONObject("properties").has("offices"))
+    check("IA : le texte est envoyé", req.toString().contains("maison 3 chambres"))
+    check("IA : pas de clé dans la requête", !req.toString().contains("key="))
+    check("IA : adresse", HouseLLM.endpoint("ABC").endsWith(":generateContent?key=ABC"))
+    val g = HouseGen.generate(r1!!.program)
+    check("IA texte 1 → 3 plans", g.size == 3)
 }
