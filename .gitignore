@@ -11,3 +11,7 @@ captures/
 
 # Clé de signature (fournie par le secret KEYSTORE_B64 sur GitHub)
 app/*.jks
+
+# Claude Code : réglages personnels et APK téléchargés
+.claude/settings.local.json
+livraisons/

@@ -58,6 +58,11 @@ Appli Android pour la Galaxy Tab S10+ : scanner une pièce en réalité augment�
 - **Automatique** : chaque `push` sur `main` lance `.github/workflows/build.yml`, qui compile l'APK signé et le publie dans *Releases*.
 - **Android Studio** : ouvre le dossier, attends la synchro Gradle, puis *Build › Build APK(s)*.
 
+- **Scénarios de vérification** (sur PC, sans tablette) : `./gradlew testDebugUnitTest`.
+- **Avec Claude Code** dans un terminal, depuis ce dossier : `claude`. Le contexte du projet est dans `CLAUDE.md` ;
+  commandes : `/idees` (proposer avant de coder), `/tests` (lancer et corriger les scénarios), `/livrer` (nouvelle version
+  de l'APK, de la version jusqu'à la vérification de la signature).
+
 La clé de signature n'est pas dans le dépôt : GitHub la lit dans le secret `KEYSTORE_B64`, pour que chaque nouvelle version s'installe par-dessus l'ancienne.
 
 ## Feuille de route

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(./gradlew testDebugUnitTest:*)",
+      "Bash(./gradlew compileDebugKotlin:*)",
+      "Bash(./gradlew assembleDebug:*)",
+      "Bash(./gradlew --stop)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git add:*)",
+      "Bash(gh run list:*)",
+      "Bash(gh run view:*)",
+      "Bash(gh run watch:*)",
+      "Bash(gh release list:*)",
+      "Bash(gh release view:*)",
+      "Bash(gh release download:*)",
+      "Bash(python tools/verify_apk.py:*)",
+      "Bash(python3 tools/verify_apk.py:*)"
+    ],
+    "deny": [
+      "Read(app/*.jks)",
+      "Read(**/*.jks)",
+      "Read(**/*.keystore)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(gh secret:*)"
+    ]
+  }
+}

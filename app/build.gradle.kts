@@ -31,10 +31,12 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            // la clé plan3d.jks n'existe que sur GitHub (secret KEYSTORE_B64) : en local, APK non signé
+            if (file("plan3d.jks").exists()) signingConfig = signingConfigs.getByName("release")
         }
         debug {
-            signingConfig = signingConfigs.getByName("release")
+            // même clé que les versions publiées si elle est là (CI), sinon clé de débogage locale
+            if (file("plan3d.jks").exists()) signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -55,6 +57,18 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+    testOptions {
+        unitTests {
+            // les classes Android absentes de la JVM renvoient des valeurs par défaut ; les quelques-unes utiles
+            // (Bitmap, Canvas, Matrix…) ont une petite version de test dans app/src/test/java
+            isReturnDefaultValues = true
+            all {
+                it.maxHeapSize = "3g"
+                it.systemProperty("java.awt.headless", "true")
+                it.testLogging { events("passed", "failed"); showStandardStreams = false; exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
+            }
+        }
+    }
 }
 
 dependencies {
@@ -64,4 +78,8 @@ dependencies {
     implementation("com.google.mlkit:object-detection:17.0.1")
     // Modèle de style d'intérieur entraîné (TensorFlow Lite / LiteRT, exécuté hors ligne)
     implementation("com.google.ai.edge.litert:litert:1.4.2")
+
+    // Scénarios de vérification sur la JVM (./gradlew testDebugUnitTest)
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

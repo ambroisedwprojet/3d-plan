@@ -1,0 +1,4 @@
+# Fins de ligne stables entre Windows et la CI
+gradlew text eol=lf
+*.sh text eol=lf
+*.bat -text
