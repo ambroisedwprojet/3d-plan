@@ -18,7 +18,6 @@ class HouseProgram(
     var wc: Int = 1,
     var openKitchen: Boolean = true,
     var island: Boolean = false,
-    var office: Boolean = false,
     var laundry: Boolean = true,
     var garage: Boolean = false,
     var doubleGarage: Boolean = false,
@@ -60,11 +59,70 @@ class HouseProgram(
     /** "entree", "sejour" ou "couloir". */
     var stairPlace: String = "entree",
     // ------------------------------------------------ inspirations (Pinterest, galerie…)
-    val inspirations: MutableList<GenInspiration> = ArrayList()
+    val inspirations: MutableList<GenInspiration> = ArrayList(),
+    // ------------------------------------------------ compréhension du texte (palier 1)
+    /** Nombre de bureaux (0 à 4). */
+    var offices: Int = 0,
+    /** Niveau de la suite : -1 = au choix du générateur, 0 = rez-de-chaussée, 1 = étage. */
+    var suiteLevel: Int = -1,
+    /** Niveau des autres chambres : -1, 0 ou 1. */
+    var kidsLevel: Int = -1,
+    /** Salle d'eau réservée aux chambres d'enfants. */
+    var kidsBathroom: Boolean = false,
+    /** Cellier attenant à la cuisine (distinct de la buanderie). */
+    var pantry: Boolean = false,
+    /** Vraie entrée avec placards. */
+    var entryHall: Boolean = false,
+    /** Garage accolé à la maison (false = garage séparé, pas encore dessiné). */
+    var garageAttached: Boolean = true,
+    /** "", "bois", "pierre" ou "carrelage". */
+    var terraceMaterial: String = "",
+    var poolInfinity: Boolean = false,
+    var sauna: Boolean = false,
+    /** Poêle à bois dans le séjour. */
+    var stove: Boolean = false,
+    /** "", "deux_pans", "quatre_pans", "monopente" ou "plat" (pas encore dessiné en 3D). */
+    var roof: String = "",
+    /** Façade décrite en mots : « bardage bois brûlé », « enduit blanc »… */
+    var facadeText: String = "",
+    /** "", "econome", "confort" ou "luxe". */
+    var budget: String = "",
+    /** Terrain en pente (noté, pas encore modélisé). */
+    var slope: Boolean = false,
+    /** Envies comprises mais pas encore réalisables. */
+    val wishes: MutableList<String> = ArrayList()
 ) {
-    fun copy(): HouseProgram = HouseProgram(area, levels, bedrooms, suite, bathrooms, wc, openKitchen, island, office, laundry, garage, doubleGarage, playroom,
+    /** Au moins un bureau (ancien réglage oui / non). */
+    var office: Boolean
+        get() = offices > 0
+        set(v) { offices = if (v) maxOf(1, offices) else 0 }
+
+    /** Ramène les réglages à des combinaisons possibles et note les envies pas encore réalisables. */
+    fun normalize(): HouseProgram {
+        if (levels <= 1) { suiteLevel = -1; kidsLevel = -1 }
+        suiteLevel = suiteLevel.coerceIn(-1, 1); kidsLevel = kidsLevel.coerceIn(-1, 1)
+        offices = offices.coerceIn(0, 4)
+        if (budget !in budgets) budget = ""
+        if (roof !in roofs) roof = ""
+        if (terraceMaterial !in listOf("", "bois", "pierre", "carrelage")) terraceMaterial = ""
+        fun wish(w: String) { if (w !in wishes) wishes.add(w) }
+        if (roof.isNotEmpty()) wish("Toit ${roofLabel(roof)} : pas encore dessiné en 3D")
+        if (slope) wish("Terrain en pente : pas encore modélisé")
+        if (garage && !garageAttached) wish("Garage séparé de la maison")
+        return this
+    }
+
+    fun copy(): HouseProgram = HouseProgram(area, levels, bedrooms, suite, bathrooms, wc, openKitchen, island, laundry, garage, doubleGarage, playroom,
         cinema, cinemaInLiving, cinemaSeats, cinemaLayout, cinemaScreen, cinemaBudget, plotW, plotD, garden, terrace, pool, poolW, poolD, lawn, driveway,
-        fence, shed, carport, vegetable, trees, style, furnish, name, stairType, stairPlace, inspirations.map { GenInspiration(it.insp, it.target) }.toMutableList())
+        fence, shed, carport, vegetable, trees, style, furnish, name, stairType, stairPlace, inspirations.map { GenInspiration(it.insp, it.target) }.toMutableList(),
+        offices, suiteLevel, kidsLevel, kidsBathroom, pantry, entryHall, garageAttached, terraceMaterial, poolInfinity, sauna, stove, roof, facadeText,
+        budget, slope, ArrayList(wishes))
+
+    companion object {
+        val budgets = listOf("", "econome", "confort", "luxe")
+        val roofs = listOf("", "deux_pans", "quatre_pans", "monopente", "plat")
+        fun roofLabel(r: String) = when (r) { "deux_pans" -> "deux pans"; "quatre_pans" -> "quatre pans"; "monopente" -> "monopente"; "plat" -> "plat"; else -> "" }
+    }
 
     /** Résumé lisible, par catégorie. */
     fun summary(): List<Pair<String, String>> {
@@ -77,8 +135,14 @@ class HouseProgram(
         inside.add("$baths salle${if (baths > 1) "s" else ""} d'eau")
         if (wc > 0) inside.add("$wc WC")
         inside.add(if (openKitchen) "cuisine ouverte" + (if (island) " avec îlot" else "") else "cuisine fermée")
-        if (office) inside.add("bureau")
+        if (offices > 0) inside.add(if (offices > 1) "$offices bureaux" else "bureau")
+        if (levels >= 2 && suiteLevel == 0 && suite) inside.add("suite au rez-de-chaussée")
+        if (levels >= 2 && kidsLevel == 1) inside.add("chambres à l'étage")
+        if (kidsBathroom) inside.add("salle d'eau des enfants")
+        if (entryHall) inside.add("entrée avec rangements")
+        if (pantry) inside.add("cellier")
         if (laundry) inside.add("buanderie")
+        if (stove) inside.add("poêle à bois")
         if (playroom) inside.add("salle de jeux")
         if (garage) inside.add(if (doubleGarage) "garage double" else "garage")
         if (levels >= 2) inside.add(HousePrompt.stairLabel(stairType, stairPlace).lowercase(Locale.FRANCE))
@@ -89,16 +153,20 @@ class HouseProgram(
         outside.add(if (plotW > 0f) String.format(Locale.FRANCE, "terrain %.0f × %.0f m", plotW, plotD) else "terrain à la taille de la maison")
         outside.add("jardin ${HousePrompt.toward(garden)}")
         if (terrace) outside.add("terrasse")
-        if (pool) outside.add(String.format(Locale.FRANCE, "piscine %.0f × %.0f m", poolW, poolD))
+        if (terrace && terraceMaterial.isNotEmpty()) outside[outside.size - 1] = "terrasse $terraceMaterial"
+        if (pool) outside.add(String.format(Locale.FRANCE, "piscine %.0f × %.0f m", poolW, poolD) + if (poolInfinity) " à débordement" else "")
+        if (sauna) outside.add("sauna")
         if (lawn) outside.add("pelouse")
         if (vegetable) outside.add("potager")
         if (shed) outside.add("abri de jardin")
         if (carport) outside.add("carport")
         if (fence.isNotEmpty()) outside.add(if (fence == "haie") "haie autour" else "clôture")
         out.add("🌳 Extérieur" to outside.joinToString(" · "))
-        out.add("🎨 Style" to (StylePresets.byId(style)?.label ?: "couleurs neutres") + if (furnish) " · meublée" else " · vide")
+        out.add("🎨 Style" to (StylePresets.byId(style)?.label ?: "couleurs neutres") + (if (facadeText.isNotEmpty()) " · façade $facadeText" else "") +
+            (when (budget) { "econome" -> " · budget maîtrisé"; "luxe" -> " · haut de gamme"; else -> "" }) + if (furnish) " · meublée" else " · vide")
         if (inspirations.isNotEmpty()) out.add("🖼️ Inspirations" to inspirations.groupBy { it.target }.entries.joinToString(" · ") { (t, l) ->
             "${l.size} ${HouseInspi.targetLabel(t).lowercase(Locale.FRANCE)}" })
+        if (wishes.isNotEmpty()) out.add("⏳ Pas encore possible" to wishes.joinToString(" · "))
         return out
     }
 }
