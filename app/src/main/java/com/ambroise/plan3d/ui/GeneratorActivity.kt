@@ -24,6 +24,7 @@ import com.ambroise.plan3d.model.Bounds
 import com.ambroise.plan3d.model.HomeCinema
 import com.ambroise.plan3d.model.HouseGen
 import com.ambroise.plan3d.model.HouseProgram
+import com.ambroise.plan3d.inspi.GeminiClient
 import com.ambroise.plan3d.model.HousePrompt
 import com.ambroise.plan3d.model.HouseVariant
 import com.ambroise.plan3d.model.ProjectStore
@@ -51,6 +52,10 @@ class GeneratorActivity : Activity() {
     private lateinit var store: ProjectStore
     private var prog = HouseProgram()
     private var understood: List<String> = emptyList()
+    /** Origine de la dernière lecture : « 🤖 Lu par l'IA » ou « 📴 Lecture simplifiée… ». */
+    private var source = ""
+    @Volatile private var reading = false
+    private var readJob = 0
     private var variants: List<HouseVariant> = emptyList()
     private var selected = 0
     private lateinit var panel: LinearLayout
@@ -180,11 +185,22 @@ class GeneratorActivity : Activity() {
         add(Ui.text(this, "Décris la maison que tu veux, avec tes mots", 15f, Palette.TEXT, true), 0)
         prompt.setText(keep)
         add(prompt, 6)
-        row(Ui.button(this, "🔎  Lire ma description", Ui.Style.PRIMARY) { read() }, Ui.button(this, "💡  Exemple") { prompt.setText(EXAMPLE); read() })
+        row(Ui.button(this, if (reading) "⏳  Je lis…" else "🔎  Lire ma description", Ui.Style.PRIMARY) { read() }.apply { isEnabled = !reading },
+            Ui.button(this, "💡  Exemple") { prompt.setText(EXAMPLE); read() },
+            Ui.button(this, if (apiKey().isEmpty()) "🔑  Clé IA" else "🔑  Clé IA ✓") { keyDialog() })
+        if (apiKey().isEmpty() && understood.isEmpty())
+            add(Ui.text(this, "Avec une clé IA gratuite (bouton « 🔑 Clé IA »), l'appli comprend les phrases libres : « on télétravaille tous les deux », « pour 4 personnes »…", 12.5f, Palette.TEXT_SOFT), 6)
+        if (source.isNotEmpty()) add(Ui.text(this, source, 12.5f, Palette.TEXT_SOFT, true), 8)
         if (understood.isNotEmpty()) {
             val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Ui.rounded(Palette.ACCENT_SOFT, dp(12).toFloat()); setPadding(dp(12), dp(8), dp(12), dp(8)) }
             c.addView(Ui.text(this, "J'ai compris :", 13.5f, Palette.TEXT, true))
             for (u in understood) c.addView(Ui.text(this, u, 13f, Palette.TEXT))
+            add(c, 8)
+        }
+        if (prog.wishes.isNotEmpty()) {
+            val c = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Ui.rounded(Palette.BG, dp(12).toFloat(), Palette.LINE, dp(1)); setPadding(dp(12), dp(8), dp(12), dp(8)) }
+            c.addView(Ui.text(this, "⏳ Pas encore possible (noté pour plus tard) :", 13.5f, Palette.TEXT, true))
+            for (w in prog.wishes) c.addView(Ui.text(this, "• $w", 13f, Palette.TEXT_SOFT))
             add(c, 8)
         }
         add(Ui.text(this, "Tout est réglable ci-dessous avant de générer.", 12.5f, Palette.TEXT_SOFT), 6)
@@ -420,18 +436,80 @@ class GeneratorActivity : Activity() {
             .setNegativeButton("Annuler", null).show()
     }
 
-    private fun read() {
-        val (p, got) = HousePrompt.parse(prompt.text.toString(), prog)
+    // ================================================================== lecture du texte (IA, sinon règles hors ligne)
+
+    private fun prefs() = getSharedPreferences("plan3d", MODE_PRIVATE)
+    private fun apiKey(): String = prefs().getString("gemini_key", "") ?: ""
+
+    private fun keyDialog() {
+        val k = apiKey()
+        val field = Ui.edit(this).apply {
+            hint = if (k.isEmpty()) "Colle ta clé ici" else "Clé enregistrée : ••••" + k.takeLast(4)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        box.addView(Ui.text(this, "Pour que l'IA comprenne tes descriptions, crée une clé gratuite sur aistudio.google.com (avec ton compte Google), " +
+            "puis colle-la ici. Elle reste sur la tablette. Sans clé, ou sans réseau, l'appli lit ton texte toute seule, plus simplement.", 13.5f, Palette.TEXT))
+        box.addView(field, Ui.lp(-1, -2).apply { topMargin = dp(10) })
+        val b = Ui.dialog(this).setTitle("🔑  Clé IA (Gemini)").setView(box)
+            .setPositiveButton("Enregistrer") { _, _ ->
+                val v = field.text.toString().trim()
+                if (v.isNotEmpty()) { prefs().edit().putString("gemini_key", v).apply(); toast("Clé enregistrée") }
+                buildPanel()
+            }
+            .setNegativeButton("Annuler", null)
+        if (k.isNotEmpty()) b.setNeutralButton("Effacer") { _, _ -> prefs().edit().remove("gemini_key").apply(); toast("Clé effacée"); buildPanel() }
+        b.show()
+    }
+
+    private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
+
+    /** Lecture hors ligne (règles). */
+    private fun readOffline(text: String, why: String) {
+        val (p, got) = HousePrompt.parse(text, prog)
         prog = p
         understood = got.ifEmpty { listOf("Je n'ai rien reconnu : essaie « 3 chambres », « 120 m² », « garage », « piscine », « home cinéma »…") }
+        source = if (apiKey().isEmpty()) "📴 Lecture simplifiée (sans clé IA)" else "📴 Lecture simplifiée : $why"
+    }
+
+    /** Lit la description : par l'IA si une clé est enregistrée, sinon (ou en cas d'échec) avec les règles. [then] suit la lecture. */
+    private fun read(then: (() -> Unit)? = null) {
+        if (reading) return
+        val text = prompt.text.toString()
         Ui.hideKeyboard(prompt)
+        val key = apiKey()
+        if (key.isEmpty() || text.isBlank()) { readOffline(text, ""); buildPanel(); then?.invoke(); return }
+        val id = ++readJob
+        val base = prog.copy()
+        reading = true
+        status.text = "🤖 Je lis ta description…"
+        status.visibility = View.VISIBLE
         buildPanel()
+        worker.execute {
+            val out = try { GeminiClient.ask(key, text, base) } catch (e: Throwable) { GeminiClient.Outcome.Fail("erreur inattendue") }
+            main.post {
+                if (closed || id != readJob) return@post
+                reading = false
+                when (out) {
+                    is GeminiClient.Outcome.Ok -> {
+                        prog = out.r.program
+                        understood = out.r.understood.ifEmpty { listOf("Rien de particulier : la fiche reste telle quelle.") }
+                        source = "🤖 Lu par l'IA"
+                    }
+                    is GeminiClient.Outcome.Fail -> readOffline(text, out.reason)
+                }
+                status.text = "Vérifie la fiche, puis « Générer 3 plans »."
+                buildPanel()
+                then?.invoke()
+            }
+        }
     }
 
     // ================================================================== génération
 
     private fun generate() {
-        if (prompt.text.isNotBlank() && understood.isEmpty()) read()
+        if (reading) return
+        if (prompt.text.isNotBlank() && understood.isEmpty()) { read { generate() }; return }
         val id = ++job
         val p = prog.copy()
         status.text = "Je dessine trois plans…"

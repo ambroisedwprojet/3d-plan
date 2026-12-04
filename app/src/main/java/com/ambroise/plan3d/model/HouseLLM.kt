@@ -15,7 +15,8 @@ object HouseLLM {
     /** Seul endroit à changer pour suivre le modèle gratuit le plus récent. */
     const val MODEL = "gemini-2.5-flash"
 
-    fun endpoint(key: String): String = "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent?key=$key"
+    /** Adresse de l'API ; la clé part dans l'en-tête `x-goog-api-key`, jamais dans l'adresse. */
+    fun endpoint(): String = "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent"
 
     // ------------------------------------------------------------------ champs du programme
 

@@ -86,7 +86,7 @@ fun llm() {
         req.getJSONObject("generationConfig").getJSONObject("responseSchema").getJSONObject("properties").has("offices"))
     check("IA : le texte est envoyé", req.toString().contains("maison 3 chambres"))
     check("IA : pas de clé dans la requête", !req.toString().contains("key="))
-    check("IA : adresse", HouseLLM.endpoint("ABC").endsWith(":generateContent?key=ABC"))
+    check("IA : adresse sans clé", HouseLLM.endpoint().endsWith(":generateContent") && !HouseLLM.endpoint().contains("key"))
     val g = HouseGen.generate(r1!!.program)
     check("IA texte 1 → 3 plans", g.size == 3)
 }
