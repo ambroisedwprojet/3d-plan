@@ -266,7 +266,8 @@ object HousePrompt {
         // autres pièces
         if (no("bureau")) p.offices = 0
         else {
-            val n = Regex("$NUM\\s*(?:vrais? |grands? |petits? )?bureaux?").find(t)?.let { num(it.groupValues[1]) }
+            // le plus grand nombre cité (« un bureau… donc deux bureaux » → 2)
+            val n = Regex("$NUM\\s*(?:vrais? |grands? |petits? )?bureaux?").findAll(t).maxOfOrNull { num(it.groupValues[1]) }
             when {
                 n != null && n > 0 -> p.offices = n.coerceIn(1, 4)
                 Regex("teletravail\\w*[^.;]{0,25}(?:tous les deux|tous deux|a deux|les deux)|(?:tous les deux|a deux)[^.;]{0,15}teletravail").containsMatchIn(t) -> p.offices = 2
@@ -297,7 +298,7 @@ object HousePrompt {
                 if (p.cinemaScreen > 0) " · écran ${p.cinemaScreen}\"" else "")
         }
         // extérieur
-        Regex("(?:sejour|salon|jardin|terrasse|baies?|ouverte?s?|oriente[e]?|exposition|expose[e]?|plein|face)\\s*(?:au |a l'|vers le |vers l'|plein |)\\s*(sud-ouest|sud ouest|sud-est|sud est|nord-ouest|nord ouest|nord-est|nord est|sud|nord|est|ouest)\\b").find(t)?.let { m ->
+        Regex("(?:(?:sejour|salon|jardin|terrasse|baies?|oriente[e]?|exposition|expose[e]?|plein|face)\\s*(?:au |a l'|vers le |vers l'|plein |)|ouverte?s? (?:au |a l'|vers le |vers l'|plein |sur le ))\\s*(sud-ouest|sud ouest|sud-est|sud est|nord-ouest|nord ouest|nord-est|nord est|sud|nord|est|ouest)\\b").find(t)?.let { m ->
             p.garden = m.groupValues[1].replace(' ', '-'); got.add("🧭 Séjour et jardin ${toward(p.garden)}")
         }
         if (no("terrasse")) p.terrace = false else if (has("terrasse")) {
@@ -339,8 +340,10 @@ object HousePrompt {
             got.add("🪜 " + stairLabel(p.stairType, p.stairPlace))
         }
         // niveaux des chambres : « suite au rez-de-chaussée », « chambres des enfants à l'étage »
-        if (p.suite && Regex("suite[^.;,]{0,25}(?:rez-de-chaussee|rez de chaussee|\\brdc\\b|en bas)").containsMatchIn(t)) { p.suiteLevel = 0; p.levels = 2; got.add("🛏️ Suite au rez-de-chaussée") }
-        else if (p.suite && Regex("suite[^.;,]{0,25}(?:a l'etage|en haut)").containsMatchIn(t)) { p.suiteLevel = 1; p.levels = 2; got.add("🛏️ Suite à l'étage") }
+        val flat = has("plain-pied", "plain pied", "plainpied")
+        if (p.suite && Regex("suite[^.;,]{0,25}(?:rez-de-chaussee|rez de chaussee|\\brdc\\b|en bas)|(?:en bas|rez-de-chaussee|\\brdc\\b)[^.;,]{0,25}suite").containsMatchIn(t)) {
+            if (!flat) { p.suiteLevel = 0; p.levels = 2; got.add("🛏️ Suite au rez-de-chaussée") }
+        } else if (p.suite && Regex("suite[^.;,]{0,25}(?:a l'etage|en haut)").containsMatchIn(t) && !flat) { p.suiteLevel = 1; p.levels = 2; got.add("🛏️ Suite à l'étage") }
         if (Regex("(?:chambres?|enfants?|ados)[^.;,]{0,30}(?:a l'etage|en haut|au premier)").containsMatchIn(t) && !has("plain-pied", "plain pied")) {
             p.kidsLevel = 1; p.levels = 2; got.add("🛏️ Chambres à l'étage")
         }
@@ -356,21 +359,24 @@ object HousePrompt {
             has("deux pans", "2 pans", "double pente") -> p.roof = "deux_pans"
         }
         if (p.roof.isNotEmpty()) got.add("🏠 Toit ${HouseProgram.roofLabel(p.roof)}")
-        if (Regex("pas (?:trop |tres )?cher|petit budget|budget (?:serre|limite|maitrise|reduit)|economique|abordable|bon marche|pas ruineu").containsMatchIn(t)) { p.budget = "econome"; got.add("💶 Budget maîtrisé : maison compacte") }
-        else if (has("haut de gamme", "prestige", "luxueu", "de luxe")) { p.budget = "luxe"; got.add("💎 Haut de gamme") }
-        if (Regex("\\bpentu|\\ben pente|\\bpente (?:douce|forte|legere)|\\bdeclivite").containsMatchIn(t)) { p.slope = true; got.add("⛰️ Terrain en pente") }
+        // budget de la maison (pas celui du home cinéma ou du chauffage cité juste avant)
+        fun houseWide(r: Regex) = r.findAll(t).any { m -> val before = t.substring(maxOf(0, m.range.first - 30), m.range.first); !before.contains("cinema") && !before.contains("chauffage") && !before.contains("ecran") }
+        if (houseWide(Regex("pas (?:trop |tres )?cher|petit budget|budget (?:serre|limite|maitrise|reduit)|economique|abordable|bon marche|pas ruineu"))) { p.budget = "econome"; got.add("💶 Budget maîtrisé : maison compacte") }
+        else if (houseWide(Regex("haut de gamme|prestige|luxueu|de luxe"))) { p.budget = "luxe"; got.add("💎 Haut de gamme") }
+        // terrain en pente (pas un « toit en pente »)
+        if (Regex("\\bpentu|\\ben pente|\\bpente (?:douce|forte|legere)|\\bdeclivite").findAll(t).any { m -> !t.substring(maxOf(0, m.range.first - 12), m.range.first).contains("toit") }) { p.slope = true; got.add("⛰️ Terrain en pente") }
         Regex("\\b(bardage|facade|enduit)\\b(?:\\s+(?:en|de|d'un|d'une))?((?:\\s+[a-z'\\-]+){1,3})").find(t)?.let { m ->
             val stop = setOf("et", "avec", "pour", "sur", "grandes", "grande", "toit", "qui", "mais", "plus")
             val words = m.groupValues[2].trim().split(' ').takeWhile { it !in stop }
             val txt = (if (m.groupValues[1] == "facade") words else listOf(m.groupValues[1]) + words).joinToString(" ").trim()
-            if (txt.isNotEmpty() && txt != "bardage") { p.facadeText = txt; got.add("🧱 Façade : $txt") }
+            if (txt.isNotEmpty() && HouseGen.facadeOf(txt) != null) { p.facadeText = txt; got.add("🧱 Façade : $txt") }
         }
         if (has("chalet")) { if (p.terraceMaterial.isEmpty() && p.terrace) p.terraceMaterial = "bois"; if (p.facadeText.isEmpty()) p.facadeText = "bardage bois" }
         // envies comprises mais pas encore réalisables
         fun wish(cond: Boolean, w: String) { if (cond && w !in p.wishes) p.wishes.add(w) }
-        wish(Regex("\\ben l\\b|en forme de l\\b").containsMatchIn(t), "Maison en L")
+        wish(Regex("\\ben l(?![a-z'])|en forme de l(?![a-z'])").containsMatchIn(t), "Maison en L")
         wish(has("patio"), "Patio")
-        wish(Regex("loin d[ue]s? (?:salon|sejour|piece de vie)|au calme").containsMatchIn(t), "Pièces au calme, loin du salon")
+        wish(Regex("loin d[ue]s? (?:salon|sejour|piece de vie)|(?:bureaux?|chambres?|pieces?)[^.;,]{0,20}(?:au )?calme").containsMatchIn(t), "Pièces au calme, loin du salon")
         wish(Regex("(?:ne (?:doit |faut )?pas|sans) voir[^.;]{0,20}(?:salon|sejour)").containsMatchIn(t), "Salon invisible depuis l'entrée")
         wish(has("baies vitrees", "grandes baies", "baie vitree"), "Grandes baies vitrées")
         if (p.suite && p.bedrooms == 0) p.suite = false

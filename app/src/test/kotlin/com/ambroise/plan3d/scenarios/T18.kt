@@ -12,6 +12,7 @@ fun main() {
     llm()
     corpus()
     revue()
+    finitions()
 }
 
 fun programme() {
@@ -99,7 +100,7 @@ fun field(p: HouseProgram, k: String): Any? = when (k) {
     "laundry" -> p.laundry; "entryHall" -> p.entryHall; "garage" -> p.garage; "doubleGarage" -> p.doubleGarage; "cinema" -> p.cinema; "cinemaSeats" -> p.cinemaSeats
     "stove" -> p.stove; "slope" -> p.slope; "garden" -> p.garden; "terrace" -> p.terrace; "terraceMaterial" -> p.terraceMaterial; "pool" -> p.pool
     "poolW" -> p.poolW.toDouble(); "poolD" -> p.poolD.toDouble(); "poolInfinity" -> p.poolInfinity; "sauna" -> p.sauna; "vegetable" -> p.vegetable; "shed" -> p.shed
-    "roof" -> p.roof; "budget" -> p.budget; "facadeText" -> p.facadeText
+    "roof" -> p.roof; "budget" -> p.budget; "facadeText" -> p.facadeText; "playroom" -> p.playroom
     else -> "?champ $k"
 }
 
@@ -111,7 +112,7 @@ fun same(k: String, got: Any?, want: Any?): Boolean = when {
 
 fun corpus() {
     val lines = res("corpus.jsonl").lines().filter { it.isNotBlank() }
-    var ok = 0; var total = 0; var refFails = 0
+    var ok = 0; var total = 0; var refFails = 0; var libreOk = 0; var libreTotal = 0
     val missed = HashMap<String, Int>()
     for (l in lines) {
         val o = org.json.JSONObject(l)
@@ -124,12 +125,15 @@ fun corpus() {
             if (same(k, field(p, k), want)) ok++ else { missed[k] = (missed[k] ?: 0) + 1; bad.add("$k=${field(p, k)} (attendu $want)") }
         }
         if (ref && bad.isNotEmpty()) refFails++
-        if (bad.isNotEmpty() && (ref || bad.size >= 2)) println("   ✗ « ${text.take(90)} » : ${bad.joinToString()}")
+        if (o.optBoolean("libre")) { libreTotal += exp.length(); libreOk += exp.length() - bad.size }
+        if (bad.isNotEmpty() && (ref || bad.size >= 2 || o.optBoolean("libre"))) println("   ✗ « ${text.take(90)} » : ${bad.joinToString()}")
     }
     println("   corpus : $ok / $total champs (${ok * 100 / maxOf(1, total)} %) sur ${lines.size} textes ; les plus ratés : " +
         missed.entries.sortedByDescending { it.value }.take(10).joinToString { "${it.key} ${it.value}" })
     check("corpus : ≥ 95 % des champs attendus", ok * 100 >= total * 95)
     check("3 textes de référence : 100 % des champs couverts par les règles", refFails == 0)
+    println("   phrases libres écrites à la main : $libreOk / $libreTotal champs")
+    check("phrases libres : ≥ 90 % des champs", libreOk * 100 >= libreTotal * 90)
 }
 
 /** Faux positifs et cas relevés à la relecture. */
@@ -151,4 +155,25 @@ fun revue() {
     check("HTTP 429 → quota", HouseLLM.failure(429, "").startsWith("quota"))
     val gc = HouseLLM.buildRequest("x", HouseProgram()).getJSONObject("generationConfig")
     check("IA : réflexion coupée pour répondre vite", gc.optJSONObject("thinkingConfig")?.optInt("thinkingBudget", -1) == 0)
+}
+
+/** Défauts mineurs relevés à la relecture, corrigés avant la livraison. */
+fun finitions() {
+    fun r(t: String) = HousePrompt.parse(t).first
+    check("« home cinéma pas cher » ne touche pas au budget maison", r("maison 3 chambres avec un home cinéma pas cher").budget == "")
+    check("« toit en pente » n'est pas un terrain en pente", !r("maison avec un toit en pente et double pente").slope)
+    check("« terrain en pente » reste compris", r("maison sur un terrain en pente").slope)
+    check("« la cuisine ouverte est » n'est pas une orientation", r("la cuisine ouverte est indispensable, séjour plein sud").garden == "sud")
+    check("« quartier au calme » n'ajoute pas d'envie", r("maison dans un quartier au calme").wishes.isEmpty())
+    check("« bureau au calme » reste une envie", r("un bureau au calme loin du salon").wishes.isNotEmpty())
+    check("« en l'état » n'est pas une maison en L", r("maison à rénover en l'état").wishes.none { it.contains("en L") })
+    check("« en L » compris", r("maison en L autour d'un patio").wishes.any { it.contains("en L") })
+    val pp = r("maison de plain-pied, suite parentale au rez-de-chaussée")
+    check("plain-pied + suite au RDC : reste de plain-pied", pp.levels == 1)
+    check("« façade sud vitrée » n'est pas un matériau", r("façade sud vitrée, 3 chambres").facadeText == "")
+    check("« façade en pierre » compris", HouseGen.facadeOf(r("façade en pierre").facadeText) != null)
+    val many = HouseLLM.parseResponse("{\"wishes\":[" + (1..30).joinToString(",") { "\"envie $it\"" } + "]}", HouseProgram())
+    check("IA : envies plafonnées à 12", many != null && many.wishes.size <= 12)
+    val req = HouseLLM.buildRequest("x", HouseProgram()).getJSONObject("systemInstruction").toString()
+    check("IA : exemples corrigés dans la consigne", req.contains("télétravaille") && req.contains("chalet") && req.contains("\\\"offices\\\":2") )
 }

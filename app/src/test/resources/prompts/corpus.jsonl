@@ -183,3 +183,33 @@
 {"text": "Une maison 180 m², quatre chambres, une vraie entree avec rangements", "expect": {"area": 180, "bedrooms": 4, "entryHall": true}}
 {"text": "Maison jardin expose est, type F6, budget serre", "expect": {"garden": "est", "bedrooms": 5, "budget": "econome"}}
 {"text": "Une maison un hall d'entree avec placards, une terrasse en pierre", "expect": {"entryHall": true, "terrace": true, "terraceMaterial": "pierre", "bedrooms": 3}}
+{"text": "On aimerait une maison pas trop grande, genre 110 m², avec trois chambres et un coin bureau, et surtout un garage.", "expect": {"area": 110, "bedrooms": 3, "offices": 1, "garage": true}, "libre": true}
+{"text": "Nous sommes 5 à la maison, il nous faut une cuisine fermée et une buanderie.", "expect": {"bedrooms": 3, "openKitchen": false, "laundry": true}, "libre": true}
+{"text": "Plain-pied obligatoire (mes genoux !), 2 chambres, une grande terrasse en bois exposée plein sud.", "expect": {"levels": 1, "bedrooms": 2, "terrace": true, "terraceMaterial": "bois", "garden": "sud"}, "libre": true}
+{"text": "Maison sur deux niveaux, les enfants en haut, nous en bas dans une suite avec dressing.", "expect": {"levels": 2, "kidsLevel": 1, "suite": true, "suiteLevel": 0}, "libre": true}
+{"text": "je veux pas de piscine mais un potager et un abri de jardin", "expect": {"pool": false, "vegetable": true, "shed": true}, "libre": true}
+{"text": "Une maison d'environ 150m2 avec 4 chambres dont une suite parentale, ilot central, cellier.", "expect": {"area": 150, "bedrooms": 4, "suite": true, "island": true, "pantry": true}, "libre": true}
+{"text": "Il faudrait deux bureaux car on bosse tous les deux à la maison.", "expect": {"offices": 2}, "libre": true}
+{"text": "Budget limité : petite maison simple, 2 chambres, toit à deux pans.", "expect": {"budget": "econome", "bedrooms": 2, "roof": "deux_pans"}, "libre": true}
+{"text": "Grande maison familiale haut de gamme, 220 m², piscine à débordement et garage double.", "expect": {"budget": "luxe", "area": 220, "pool": true, "poolInfinity": true, "garage": true, "doubleGarage": true}, "libre": true}
+{"text": "Une maison moderne au toit plat avec des grandes baies vitrées, séjour orienté sud-ouest.", "expect": {"roof": "plat", "garden": "sud-ouest"}, "libre": true}
+{"text": "Petit nid pour un couple sans enfants, une chambre, un poêle à bois et une terrasse en pierre.", "expect": {"bedrooms": 1, "stove": true, "terrace": true, "terraceMaterial": "pierre"}, "libre": true}
+{"text": "chalet 3 chambres avec sauna exterieur et poele, terrain en pente", "expect": {"bedrooms": 3, "sauna": true, "stove": true, "slope": true}, "libre": true}
+{"text": "Maison R+1 avec suite à l'étage et une salle d'eau pour les enfants.", "expect": {"levels": 2, "suite": true, "suiteLevel": 1, "kidsBathroom": true}, "libre": true}
+{"text": "Une entrée avec un vrai vestiaire, on ne veut pas arriver directement dans le salon.", "expect": {"entryHall": true}, "libre": true}
+{"text": "Maison 4 chambres, 2 salles de bains, 2 WC séparés, garage simple.", "expect": {"bedrooms": 4, "wc": 2, "garage": true, "doubleGarage": false}, "libre": true}
+{"text": "Je cherche une longère avec bardage bois et terrasse bois, cuisine américaine.", "expect": {"facadeText": "bardage bois", "terrace": true, "terraceMaterial": "bois", "openKitchen": true}, "libre": true}
+{"text": "Façade en enduit blanc, toiture quatre pans, jardin à l'est.", "expect": {"facadeText": "enduit blanc", "roof": "quatre_pans", "garden": "est"}, "libre": true}
+{"text": "Une maison de 90 m² pour une famille de 4, pas d'étage.", "expect": {"area": 90, "bedrooms": 2, "levels": 1}, "libre": true}
+{"text": "Home cinéma 8 places dans une salle dédiée, maison 5 chambres.", "expect": {"cinema": true, "cinemaSeats": 8, "bedrooms": 5}, "libre": true}
+{"text": "On voudrait un cellier à côté de la cuisine et une arrière-cuisine si possible.", "expect": {"pantry": true}, "libre": true}
+{"text": "Pas de garage, on a déjà un carport. Trois chambres, plain pied.", "expect": {"garage": false, "bedrooms": 3, "levels": 1}, "libre": true}
+{"text": "Villa avec piscine 12 x 5 et terrasse carrelée autour.", "expect": {"pool": true, "poolW": 12, "poolD": 5, "terrace": true, "terraceMaterial": "carrelage"}, "libre": true}
+{"text": "Maison écologique abordable, bardage bois brûlé, toit monopente.", "expect": {"budget": "econome", "facadeText": "bardage bois brûlé", "roof": "monopente"}, "libre": true}
+{"text": "Maison pour 6 personnes avec une salle de jeux pour les enfants.", "expect": {"bedrooms": 3, "playroom": true}, "libre": true}
+{"text": "Deux chambres d'enfants à l'étage avec leur salle de bains, suite parentale au rdc.", "expect": {"kidsLevel": 1, "kidsBathroom": true, "suite": true, "suiteLevel": 0, "levels": 2, "bedrooms": 3}, "libre": true}
+{"text": "Un T4 lumineux avec séjour plein ouest et cuisine ouverte.", "expect": {"bedrooms": 3, "garden": "ouest", "openKitchen": true}, "libre": true}
+{"text": "Maison 3 chambres sans suite parentale, une seule salle de bain.", "expect": {"bedrooms": 3, "suite": false}, "libre": true}
+{"text": "Je télétravaille, il me faut un bureau calme, et ma femme aussi : donc deux bureaux.", "expect": {"offices": 2}, "libre": true}
+{"text": "Maison contemporaine 170 m2 à étage, hall d'entrée, garage pour deux voitures.", "expect": {"area": 170, "levels": 2, "entryHall": true, "garage": true, "doubleGarage": true}, "libre": true}
+{"text": "Petite maison pas chère de 80 m2 avec 2 chambres et un jardin plein sud.", "expect": {"budget": "econome", "area": 80, "bedrooms": 2, "garden": "sud"}, "libre": true}

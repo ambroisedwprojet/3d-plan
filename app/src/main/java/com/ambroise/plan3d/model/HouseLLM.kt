@@ -91,7 +91,7 @@ object HouseLLM {
 
     // ------------------------------------------------------------------ requête
 
-    private val instructions = """
+    private val instructions: String get() = """
         Tu es architecte. On te donne la description libre d'une maison, en français, et la fiche actuelle.
         Remplis la fiche en JSON selon le schéma. Règles :
         - Ne renvoie que les champs que le texte détermine ou permet de déduire raisonnablement ; n'invente rien.
@@ -102,7 +102,28 @@ object HouseLLM {
           et, si c'est une déduction, la raison en quelques mots (ex. « vous télétravaillez tous les deux »).
         - Toute envie qui ne rentre dans aucun champ (forme en L, patio, baies vitrées, pièces loin du salon, vue depuis l'entrée,
           ambiance…) va dans "wishes", formulée en français en une phrase courte. Ne la perds jamais.
-    """.trimIndent()
+        - Ne recopie pas la fiche actuelle : renvoie seulement ce que le texte dit ou permet de déduire.
+
+        Exemples corrigés (description → réponse attendue) :
+    """.trimIndent() + "\n" + examples.joinToString("\n") { (d, r) -> "« $d »\n→ $r" }
+
+    /** Exemples corrigés donnés à l'IA : les textes de référence d'Ambroise et la réponse attendue. */
+    private val examples = listOf(
+        "Une maison familiale lumineuse de 140m² sur un terrain en pente douce orienté sud. On télétravaille tous les deux donc il faut deux vrais bureaux au calme, " +
+            "loin du salon. Une grande pièce de vie ouverte qui donne sur une terrasse bois avec piscine à débordement. Suite parentale au rez-de-chaussée et deux " +
+            "chambres d'enfants à l'étage avec leur propre salle d'eau." to
+            """{"area":140,"slope":true,"garden":"sud","offices":2,"openKitchen":true,"terrace":true,"terraceMaterial":"bois","pool":true,"poolInfinity":true,""" +
+            """"levels":2,"bedrooms":3,"suite":true,"suiteLevel":0,"kidsLevel":1,"kidsBathroom":true,"understood":[{"label":"💻 2 bureaux","reason":"vous télétravaillez tous les deux"},""" +
+            """{"label":"🛏️ 3 chambres dont une suite au rez-de-chaussée","reason":"suite + deux chambres d'enfants"}],"wishes":["Bureaux au calme, loin du salon","Maison lumineuse"]}""",
+        "Je veux une villa moderne style californien en L pour protéger le patio du vent. Bardage bois brûlé et grandes baies vitrées. Quand on entre, on ne doit pas " +
+            "voir directement le salon, il faut un vrai hall avec rangements. Cuisine avec îlot central et cellier caché derrière. Garage double intégré." to
+            """{"style":"minimaliste","facadeText":"bardage bois brûlé","entryHall":true,"openKitchen":true,"island":true,"pantry":true,"garage":true,"doubleGarage":true,""" +
+            """"garageAttached":true,"understood":[{"label":"🚪 Entrée avec rangements","reason":"le salon ne doit pas se voir en entrant"}],""" +
+            """"wishes":["Maison en L autour d'un patio abrité du vent","Grandes baies vitrées","Salon invisible depuis l'entrée"]}""",
+        "Un petit chalet cosy en bois pour 4 personnes, style montagne moderne, toit monopente, poêle à bois au centre, pas trop cher à construire, avec un sauna extérieur." to
+            """{"bedrooms":2,"suite":false,"facadeText":"bardage bois","terraceMaterial":"bois","roof":"monopente","stove":true,"budget":"econome","sauna":true,""" +
+            """"understood":[{"label":"🛏️ 2 chambres","reason":"pour 4 personnes"},{"label":"💶 Budget maîtrisé","reason":"« pas trop cher » : maison compacte"}],"wishes":["Ambiance montagne moderne"]}"""
+    )
 
     fun buildRequest(text: String, base: HouseProgram): JSONObject {
         val props = JSONObject()
@@ -165,7 +186,7 @@ object HouseLLM {
             }
         }
         val wishes = ArrayList<String>()
-        o.optJSONArray("wishes")?.let { a -> for (i in 0 until a.length()) a.optString(i).trim().take(120).takeIf { it.isNotEmpty() }?.let { wishes.add(it) } }
+        o.optJSONArray("wishes")?.let { a -> for (i in 0 until minOf(a.length(), 12)) a.optString(i).trim().take(120).takeIf { it.isNotEmpty() }?.let { wishes.add(it) } }
         if (applied == 0 && understood.isEmpty() && wishes.isEmpty()) return null
         p.wishes.clear()
         if (p.doubleGarage) p.garage = true
