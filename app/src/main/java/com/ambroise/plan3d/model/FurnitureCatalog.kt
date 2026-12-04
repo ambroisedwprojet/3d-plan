@@ -198,6 +198,7 @@ object FurnitureCatalog {
         FurnitureType("haie_bloc", "Haie (1 m)", "🌲", EXT_PLA, 1.0f, 0.6f, 1.8f, c(0xFF6B4E35), c(0xFF3F6B3A)),
         FurnitureType("spa", "Spa / jacuzzi", "♨️", EXT_CON, 2.1f, 2.1f, 0.9f, c(0xFF6E5B4C), WATER),
         FurnitureType("abri_jardin", "Abri de jardin", "🛖", EXT_CON, 2.5f, 2.0f, 2.2f, c(0xFF9A7B5C), ANTHRACITE),
+        FurnitureType("sauna", "Sauna extérieur", "🧖", EXT_CON, 2.2f, 2.0f, 2.3f, c(0xFF7A5A3E), ANTHRACITE),
         FurnitureType("barbecue", "Barbecue", "🍖", EXT_CON, 1.2f, 0.55f, 1.05f, ANTHRACITE, CHROME),
         FurnitureType("cuisine_ete", "Cuisine d'été", "🍳", EXT_CON, 2.2f, 0.7f, 0.92f, c(0xFF5E5A55), c(0xFFDCD3C3)),
         FurnitureType("carport", "Carport", "🚗", EXT_CON, 3.2f, 5.2f, 2.4f, c(0xFF9A7B5C), ANTHRACITE),
@@ -915,7 +916,7 @@ object FurnitureCatalog {
                     box(left, right, 0f, h, back, front, c1)
                     box(left + 0.1f, right - 0.1f, h - 0.1f, h + 0.002f, back + 0.1f, front - 0.1f, c2, 0.85f)
                 }
-                "abri_jardin" -> {
+                "abri_jardin", "sauna" -> {
                     val o = min(0.15f, w * 0.06f)
                     box(left + o, right - o, 0f, h - 0.15f, back + o, front - o - 0.05f, c1)
                     box(left, right, h - 0.15f, h, back, front, c2)

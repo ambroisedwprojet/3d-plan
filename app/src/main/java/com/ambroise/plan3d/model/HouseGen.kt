@@ -81,7 +81,7 @@ object HouseGen {
         var day = 0f; var kitchen = 0f; var dining = 0f; var entry = 6f
         var suite = 0f; var shower = 0f; var dressing = 0f
         val bedrooms = ArrayList<Float>(); val baths = ArrayList<Float>()
-        var wc = 0; var office = 0f; var laundry = 0f; var play = 0f
+        var wc = 0; val offices = ArrayList<Float>(); var laundry = 0f; var play = 0f; var pantry = 0f
         var cinemaW = 0f; var cinemaD = 0f
         var garageW = 0f
     }
@@ -94,10 +94,12 @@ object HouseGen {
         if (!p.openKitchen) { n.kitchen = 11f; n.dining = 10f + beds }
         if (hasSuite) { n.suite = 14f; n.shower = 5f; n.dressing = 4f }
         repeat(beds - if (hasSuite) 1 else 0) { n.bedrooms.add(11f) }
-        repeat(p.bathrooms.coerceIn(0, 4).let { if (it == 0 && beds > 0 && !hasSuite) 1 else it }) { n.baths.add(6f) }
+        repeat(p.bathrooms.coerceIn(0, 4).let { if (it == 0 && beds > 0 && (!hasSuite || p.kidsBathroom)) 1 else it }) { n.baths.add(6f) }
         n.wc = p.wc.coerceIn(0, 3)
-        if (p.office) n.office = 9f
+        repeat(p.offices.coerceIn(0, 4)) { n.offices.add(9f) }
         if (p.laundry) n.laundry = 5f
+        if (p.pantry) n.pantry = 4f
+        if (p.entryHall) n.entry = 9f
         if (p.playroom) n.play = 12f
         if (p.cinema && !p.cinemaInLiving) {
             val rows = when { p.cinemaSeats <= 5 -> 1; p.cinemaSeats <= 10 -> 2; else -> 3 }
@@ -108,7 +110,7 @@ object HouseGen {
         // surface visée : séjour, chambres, bureau et salle à manger suivent l'échelle (trouvée par essais)
         n.day = (n.day * scale).coerceIn(22f, 95f)
         n.suite = if (n.suite > 0f) (n.suite * scale).coerceIn(11f, 26f) else 0f
-        n.office = if (n.office > 0f) (n.office * scale).coerceIn(7f, 16f) else 0f
+        for (i in n.offices.indices) n.offices[i] = (n.offices[i] * scale).coerceIn(7f, 16f)
         n.dining = if (n.dining > 0f) (n.dining * scale).coerceIn(8f, 22f) else 0f
         for (i in n.bedrooms.indices) n.bedrooms[i] = (n.bedrooms[i] * scale).coerceIn(9f, 18f)
         return n
@@ -238,10 +240,15 @@ object HouseGen {
         if (withEntry) out.add(Cell("Entrée", "entree", n.entry, 1.8f, 0.6f))
         repeat(wcs) { out.add(Cell("WC", "wc", 1.0f * DN, 1.0f, 0f, Cell("Placard", "placard", 0f, 0f, 0f), 1.6f)) }
         for ((i, a) in baths.withIndex()) out.add(Cell(if (baths.size > 1) "Salle de bain ${i + 1}" else "Salle de bain", "sdb", a, 1.9f, 0.3f))
+        if (withEntry && n.pantry > 0f) out.add(Cell("Cellier", "cellier", n.pantry, 1.4f, 0.8f))
         if (laundry && n.laundry > 0f) out.add(Cell("Buanderie", "buanderie", n.laundry, 1.6f, 0.8f))
-        if (office && n.office > 0f) out.add(Cell("Bureau", "bureau", n.office, 2.6f, 1f))
+        if (office) out.addAll(officeCells(n))
         return out
     }
+
+    /** Un ou plusieurs bureaux (« Bureau 1 », « Bureau 2 »…). */
+    private fun officeCells(n: Need): List<Cell> =
+        n.offices.mapIndexed { i, a -> Cell(if (n.offices.size > 1) "Bureau ${i + 1}" else "Bureau", "bureau", a, 2.6f, 1f) }
 
     private fun suiteSeg(n: Need, viaDegagement: Boolean, upstairs: Boolean = false): Seg? {
         if (n.suite <= 0f) return null
@@ -269,11 +276,11 @@ object HouseGen {
         return st to ga
     }
 
-    /** Pièce côté jardin à côté de l'entrée, au rez-de-chaussée d'une maison à étage. */
-    private fun groundExtra(n: Need): Cell = when {
-        n.office > 0f -> Cell("Bureau", "bureau", n.office, 2.6f, 1f)
-        n.play > 0f -> Cell("Salle de jeux", "jeux", n.play, 2.8f, 1f)
-        else -> Cell("Bureau", "bureau", 9f, 2.6f, 1f)
+    /** Pièces côté jardin à côté de l'entrée, au rez-de-chaussée d'une maison à étage. */
+    private fun groundExtra(n: Need): List<Cell> = when {
+        n.offices.isNotEmpty() -> officeCells(n)
+        n.play > 0f -> listOf(Cell("Salle de jeux", "jeux", n.play, 2.8f, 1f))
+        else -> listOf(Cell("Bureau", "bureau", 9f, 2.6f, 1f))
     }
 
     private fun daySeg(n: Need): Seg =
@@ -287,7 +294,7 @@ object HouseGen {
         val out = ArrayList<Triple<String, String, List<List<Seg>>>>()
         val playCell = if (n.play > 0f) listOf(Cell("Salle de jeux", "jeux", n.play, 3.0f, 1f)) else emptyList()
         // à étage, la salle de jeux est au rez-de-chaussée quand il n'y a pas de bureau à y mettre
-        val upPlay = if (n.office <= 0f && n.play > 0f) emptyList() else playCell
+        val upPlay = if (n.offices.isEmpty() && n.play > 0f) emptyList() else playCell
         if (p.levels <= 1) {
             // 1. linéaire : jour | nuit | suite
             run {
@@ -314,7 +321,7 @@ object HouseGen {
                 val beds = bedroomCells(n)
                 val half = beds.size / 2
                 val (st, ga) = balance(streetCells(n, true, max(1, n.wc).coerceAtMost(1), n.baths, false, true) + beds.take(half),
-                    beds.drop(half) + playCell + (if (n.office > 0f) listOf(Cell("Bureau", "bureau", n.office, 2.6f, 1f)) else emptyList()), setOf("bureau", "jeux"))
+                    beds.drop(half) + playCell + officeCells(n), setOf("bureau", "jeux"))
                 segs.add(Seg(st, ga))
                 suiteSeg(n, false)?.let { segs.add(it) }
                 out.add(Triple("compacte", "Compacte|Des chambres des deux côtés du couloir : maison plus courte, moins de façade à chauffer.", listOf(segs)))
@@ -322,7 +329,7 @@ object HouseGen {
         } else {
             // 1. étage classique : jour en bas, nuit en haut
             run {
-                val l0 = listOf(daySeg(n), Seg(streetCells(n, true, 1, emptyList(), false, true), listOf(groundExtra(n)), stairs = true))
+                val l0 = listOf(daySeg(n), Seg(streetCells(n, true, 1, emptyList(), false, true), groundExtra(n), stairs = true))
                 val up = ArrayList<Seg>()
                 val (st, ga) = balance(n.baths.mapIndexed { i, a -> Cell(if (n.baths.size > 1) "Salle de bain ${i + 1}" else "Salle de bain", "sdb", a, 1.9f, 0.3f) } +
                     (if (n.wc > 1) listOf(Cell("WC", "wc", DN, 1.0f, 0f, Cell("Placard", "placard", 0f, 0f, 0f), 1.6f)) else emptyList()) +
@@ -338,14 +345,14 @@ object HouseGen {
                 l0.add(Seg(streetCells(n, true, 1, emptyList(), false, true), listOf(Cell("Chambre d'amis", "chambre", 10f, 2.8f, 1f)), stairs = true))
                 suiteSeg(n, false)?.let { l0.add(it) }
                 val (st, ga) = balance(n.baths.mapIndexed { i, a -> Cell(if (n.baths.size > 1) "Salle de bain ${i + 1}" else "Salle de bain", "sdb", a, 1.9f, 0.3f) } +
-                    listOf(Cell("Rangement", "placard", 3f, 1.2f, 1.5f)) + (if (n.office > 0f) listOf(Cell("Bureau", "bureau", n.office, 2.6f, 1f)) else emptyList()),
+                    listOf(Cell("Rangement", "placard", 3f, 1.2f, 1.5f)) + officeCells(n),
                     bedroomCells(n).let { if (it.size > 1) it.dropLast(1) else it } + playCell, setOf("bureau", "jeux", "chambre"), hallExtra)
                 val up = listOf(Seg(st, ga, corridor = "Palier", stairs = true))
                 out.add(Triple("suite_rdc", "Suite au rez-de-chaussée|La suite parentale de plain-pied avec le séjour, les enfants à l'étage.", listOf(l0, up)))
             }
             // 3. compacte à étage
             run {
-                val l0 = listOf(daySeg(n), Seg(streetCells(n, true, 1, emptyList(), false, true), listOf(groundExtra(n)), stairs = true))
+                val l0 = listOf(daySeg(n), Seg(streetCells(n, true, 1, emptyList(), false, true), groundExtra(n), stairs = true))
                 val up = ArrayList<Seg>()
                 val (st, ga) = balance(n.baths.mapIndexed { i, a -> Cell(if (n.baths.size > 1) "Salle de bain ${i + 1}" else "Salle de bain", "sdb", a, 1.9f, 0.3f) },
                     bedroomCells(n) + upPlay, setOf("chambre", "jeux"), hallExtra)
@@ -381,6 +388,7 @@ object HouseGen {
         "sdb" to listOf("couloir", "palier", "degagement", "entree"),
         "wc" to listOf("couloir", "entree", "palier", "degagement"),
         "buanderie" to listOf("couloir", "entree", "cuisine", "sejour"),
+        "cellier" to listOf("cuisine", "sejour", "entree", "couloir"),
         "placard" to listOf("entree", "couloir", "palier", "buanderie", "chambre"),
         "douche" to listOf("suite", "couloir", "degagement"),
         "dressing" to listOf("suite", "couloir", "degagement"),
@@ -443,7 +451,7 @@ object HouseGen {
                     while (q.isNotEmpty()) { val c = q.removeFirst(); for (nb in links[c] ?: emptySet<GenRoom>()) if (seen.add(nb)) q.add(nb) }
                     val lost = list.filter { it !in seen && it.kind != "escalier" }
                     if (lost.isEmpty()) return@repeat
-                    val order = listOf("couloir", "palier", "degagement", "entree", "sejour", "repas", "cuisine", "buanderie", "garage", "bureau", "jeux", "chambre", "suite", "sdb")
+                    val order = listOf("couloir", "palier", "degagement", "entree", "sejour", "repas", "cuisine", "buanderie", "cellier", "garage", "bureau", "jeux", "chambre", "suite", "sdb")
                     for (r in lost) seen.filter { s -> s.kind !in setOf("wc", "placard", "dressing", "douche", "escalier") && shared(r, s)?.third?.let { it.second - it.first >= 1.1f } == true }
                         .sortedBy { s -> order.indexOf(s.kind).let { if (it < 0) 99 else it } }.any { addDoor(r, it) }
                 }
@@ -648,6 +656,7 @@ object HouseGen {
             if (nearBed) { score -= 10f; notes.add("⚠️ Home cinéma collé à une chambre") } else notes.add("Home cinéma isolé des chambres")
         }
         if (levels.size > 1) notes.add("${sp.label().trim().replaceFirstChar { it.titlecase(Locale.FRANCE) }}, arrivée sur le palier")
+        if (prog.pool && prog.poolInfinity) notes.add("Piscine à débordement (aspect seulement : le bord n'est pas encore modélisé)")
         val day0 = all.first { it.kind == "sejour" }
         notes.add("Séjour ${day0.area.toInt()} m², baies côté jardin")
         if (prog.inspirations.isNotEmpty()) {
@@ -727,7 +736,8 @@ object HouseGen {
         "wc" -> listOf("wc" to 1)
         "dressing" -> listOf("dressing" to 1)
         "buanderie" -> listOf("lave_linge" to 1, "seche_linge" to 1, "etagere" to 1)
-        "entree" -> listOf("console" to 1, "porte_manteau" to 1) + if (r.area > 6.5f) listOf("banc_entree" to 1) else emptyList()
+        "cellier" -> listOf("etagere" to 2)
+        "entree" -> listOf("console" to 1, "porte_manteau" to 1) + (if (prog.entryHall) listOf("armoire" to 1) else emptyList()) + if (r.area > 6.5f) listOf("banc_entree" to 1) else emptyList()
         "cuisine" -> listOf("table_ronde" to 1, "chaise" to 2)
         else -> emptyList()
     }
@@ -778,11 +788,28 @@ object HouseGen {
             val dd = min(2.8f, (r.d - kd) * 0.45f)
             kitchenRun(p, r, li, prog.island, lookFor(prog, "cuisine"))
             place(p, rect(r.x0, r.y0 + kd, r.x1, r.y0 + kd + dd), li, listOf("table" to 1, "chaise" to 6, "suspension" to 1), lk)
-            place(p, rect(r.x0, r.y0 + kd + dd, r.x1, r.y1), li, withExtras(prog, "sejour", listOf("canape" to 1, "table_basse" to 1, "tapis" to 1, "meuble_tv" to 1, "fauteuil" to 1, "lampadaire" to 1, "plante" to 1)), lk)
+            place(p, rect(r.x0, r.y0 + kd + dd, r.x1, r.y1), li, withExtras(prog, "sejour", listOf("canape" to 1, "table_basse" to 1, "tapis" to 1, "meuble_tv" to 1, "fauteuil" to 1, "lampadaire" to 1, "plante" to 1) + stove(prog)), lk)
         } else {
-            place(p, rect(r.x0, r.y0, r.x1, r.y1), li, withExtras(prog, "sejour", listOf("canape" to 1, "table_basse" to 1, "tapis" to 1, "meuble_tv" to 1, "fauteuil" to 1, "table" to 1, "chaise" to 4, "plante" to 1)), lk)
+            place(p, rect(r.x0, r.y0, r.x1, r.y1), li, withExtras(prog, "sejour", listOf("canape" to 1, "table_basse" to 1, "tapis" to 1, "meuble_tv" to 1, "fauteuil" to 1, "table" to 1, "chaise" to 4, "plante" to 1) + stove(prog)), lk)
         }
         if (prog.cinema && prog.cinemaInLiving) installCinema(p, prog, r, li, true)
+    }
+
+    /** Poêle à bois demandé : posé en tête, avant le canapé, pour être sûr d'avoir sa place. */
+    private fun stove(prog: HouseProgram): List<Pair<String, Int>> = if (prog.stove) listOf("poele" to 1) else emptyList()
+
+    /** Façade décrite en mots → couleur et texture (null si rien de reconnu). */
+    fun facadeOf(text: String): Pair<Int, String?>? {
+        val t = FurnitureCatalog.norm(text)
+        return when {
+            t.contains("brul") || t.contains("shou sugi") || t.contains("noir") && t.contains("bois") -> 0xFF2B2622.toInt() to "b:bois"
+            t.contains("bois") || t.contains("bardage") -> 0xFFA67C52.toInt() to "b:bois"
+            t.contains("pierre") -> 0xFFCBBFA8.toInt() to "b:pierre"
+            t.contains("brique") -> 0xFFA5573E.toInt() to "b:brique"
+            t.contains("beton") -> 0xFFB5B2AC.toInt() to "b:beton"
+            t.contains("blanc") || t.contains("enduit") -> 0xFFF2EFE8.toInt() to null
+            else -> null
+        }
     }
 
     /** Meubles de cuisine le long du mur côté rue (évier sous la fenêtre). */
@@ -830,7 +857,7 @@ object HouseGen {
                     "sdb", "douche", "wc" -> if (own != null && HouseInspi.hasOwn(prog.inspirations, r.kind))
                         RoomStyle("", li, 0f, 0f, own.label, src, own.wall ?: 0xFFF4F2EE.toInt(), "b:carrelage", 1.2f, own.floor ?: 0xFFD9D4CC.toInt(), own.floorTexture ?: "b:carrelage", 1.2f)
                         else RoomStyle("", li, 0f, 0f, "Pièce d'eau", null, 0xFFF4F2EE.toInt(), "b:carrelage", 1.2f, 0xFFD9D4CC.toInt(), "b:carrelage", 1.2f)
-                    "buanderie", "placard" -> RoomStyle("", li, 0f, 0f, "", null, null, null, 0.5f, 0xFFA3A19E.toInt(), "b:carrelage", 1.2f)
+                    "buanderie", "cellier", "placard" -> RoomStyle("", li, 0f, 0f, "", null, null, null, 0.5f, 0xFFA3A19E.toInt(), "b:carrelage", 1.2f)
                     "garage" -> RoomStyle("", li, 0f, 0f, "Garage", null, 0xFFE4E1DB.toInt(), null, 0.5f, 0xFFA3A19E.toInt(), "b:beton", 2f)
                     "cinema" -> null
                     else -> if (lk != null) RoomStyle("", li, 0f, 0f, lk.label, src, lk.wall, null, 0.5f, lk.floor, lk.floorTexture, 1.4f) else null
@@ -863,6 +890,7 @@ object HouseGen {
             p.facadeTexture = ext.facadeTexture
             p.frameColor = ext.frameColor
         }
+        if (prog.facadeText.isNotEmpty() && ext?.facadeTexture == null && ext?.facadeColor == null) facadeOf(prog.facadeText)?.let { (c, tx) -> p.facadeColor = c; p.facadeTexture = tx }
         val g0 = rooms.filter { it.level == 0 }
         val hx0 = g0.minOf { it.x0 }; val hx1 = g0.maxOf { it.x1 }
         val front = -(g0.minOf { it.y0 }) + 5f
@@ -884,6 +912,8 @@ object HouseGen {
             terrace = floatArrayOf(tc - tw / 2f, D + 0.12f, tc + tw / 2f, D + 3.6f)
             s.pendingZone = "terrasse"; s.addZone(Vec2(terrace[0], terrace[1]), Vec2(terrace[2], terrace[3]))
             ext?.terrace?.let { m -> p.zones.lastOrNull { it.type == "terrasse" }?.material = m }
+            when (prog.terraceMaterial) { "bois" -> "bois"; "pierre" -> "dalles"; "carrelage" -> "carrelage"; else -> null }
+                ?.let { m -> p.zones.lastOrNull { it.type == "terrasse" }?.material = m }
             if (prog.furnish) {
                 val tj = FurnitureCatalog.byId("table_jardin")
                 p.furniture.add(Furniture(p.newId(), "table_jardin", tc + tw / 4f, D + 1.9f, 0f, tj.w, tj.d, tj.h, tj.color, tj.color2))
@@ -938,6 +968,12 @@ object HouseGen {
             if (prog.furnish) { val pt = FurnitureCatalog.byId("portail"); p.furniture.add(Furniture(p.newId(), "portail", gate, py0, 0f, gw, pt.d, pt.h, pt.color, pt.color2)) }
         }
         if (prog.furnish) {
+            if (prog.sauna) {
+                // au fond du jardin, au milieu (décalé si le potager occupe le coin droit)
+                val sa = FurnitureCatalog.byId("sauna")
+                val x = (px0 + px1) / 2f - if (prog.vegetable) 1.5f else 0f
+                p.furniture.add(Furniture(p.newId(), "sauna", x, py1 - 1.8f, 180f, sa.w, sa.d, sa.h, sa.color, sa.color2))
+            }
             if (prog.shed) { val a = FurnitureCatalog.byId("abri_jardin"); p.furniture.add(Furniture(p.newId(), "abri_jardin", px0 + 2.2f, py1 - 1.9f, 180f, a.w, a.d, a.h, a.color, a.color2)) }
             if (prog.carport) {
                 val c = FurnitureCatalog.byId("carport")
@@ -986,7 +1022,7 @@ object HouseGen {
         val out = ArrayList<HouseVariant>()
         for (i in 0 until count) {
             // échelle des pièces ajustée pour approcher la surface visée
-            var scale = 1f
+            var scale = when (prog.budget) { "econome" -> 0.9f; "luxe" -> 1.1f; else -> 1f }
             var n = need(prog, scale)
             if (prog.area > 0f) for (k in 0 until 5) {
                 val hab = measure(variants(n, prog)[i].third, n, stairOf(prog))
@@ -999,7 +1035,17 @@ object HouseGen {
             val (title, desc) = td.split('|').let { it[0] to it.getOrElse(1) { "" } }
             try { out.add(realize(prog, n, levels, id, title, desc)) } catch (e: Exception) { e.printStackTrace() }
         }
-        return out.sortedByDescending { it.score }
+        return out.sortedByDescending { it.score + preference(prog, it.id) }
+    }
+
+    /** Bonus de classement pour les variantes qui suivent les envies (suite au rez-de-chaussée, budget…). */
+    private fun preference(prog: HouseProgram, id: String): Int {
+        var b = 0
+        if (prog.levels >= 2 && prog.suite && prog.suiteLevel == 0 && id == "suite_rdc") b += 15
+        if (prog.levels >= 2 && prog.suite && prog.suiteLevel == 1 && id != "suite_rdc") b += 15
+        if (prog.levels >= 2 && prog.kidsLevel == 0 && id == "suite_rdc") b -= 15
+        if (prog.budget == "econome" && id.startsWith("compacte")) b += 15
+        return b
     }
 
     /** Remeuble une pièce (meubles non verrouillés remplacés), avec une variante de disposition. */
