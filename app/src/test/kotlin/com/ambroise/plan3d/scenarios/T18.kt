@@ -10,6 +10,7 @@ fun main() {
     programme()
     generateur()
     llm()
+    corpus()
 }
 
 fun programme() {
@@ -88,4 +89,44 @@ fun llm() {
     check("IA : adresse", HouseLLM.endpoint("ABC").endsWith(":generateContent?key=ABC"))
     val g = HouseGen.generate(r1!!.program)
     check("IA texte 1 → 3 plans", g.size == 3)
+}
+
+/** Valeur d'un champ du programme, par son nom JSON. */
+fun field(p: HouseProgram, k: String): Any? = when (k) {
+    "area" -> p.area.toDouble(); "levels" -> p.levels; "bedrooms" -> p.bedrooms; "suite" -> p.suite; "suiteLevel" -> p.suiteLevel; "kidsLevel" -> p.kidsLevel
+    "kidsBathroom" -> p.kidsBathroom; "wc" -> p.wc; "openKitchen" -> p.openKitchen; "island" -> p.island; "pantry" -> p.pantry; "offices" -> p.offices
+    "laundry" -> p.laundry; "entryHall" -> p.entryHall; "garage" -> p.garage; "doubleGarage" -> p.doubleGarage; "cinema" -> p.cinema; "cinemaSeats" -> p.cinemaSeats
+    "stove" -> p.stove; "slope" -> p.slope; "garden" -> p.garden; "terrace" -> p.terrace; "terraceMaterial" -> p.terraceMaterial; "pool" -> p.pool
+    "poolW" -> p.poolW.toDouble(); "poolD" -> p.poolD.toDouble(); "poolInfinity" -> p.poolInfinity; "sauna" -> p.sauna; "vegetable" -> p.vegetable; "shed" -> p.shed
+    "roof" -> p.roof; "budget" -> p.budget; "facadeText" -> p.facadeText
+    else -> "?champ $k"
+}
+
+fun same(k: String, got: Any?, want: Any?): Boolean = when {
+    k == "facadeText" -> got is String && want is String && got.isNotEmpty() && HouseGen.facadeOf(got) == HouseGen.facadeOf(want)
+    want is Number && got is Number -> Math.abs(want.toDouble() - got.toDouble()) < 0.01
+    else -> got == want
+}
+
+fun corpus() {
+    val lines = res("corpus.jsonl").lines().filter { it.isNotBlank() }
+    var ok = 0; var total = 0; var refFails = 0
+    val missed = HashMap<String, Int>()
+    for (l in lines) {
+        val o = org.json.JSONObject(l)
+        val text = o.getString("text"); val exp = o.getJSONObject("expect"); val ref = o.optBoolean("ref")
+        val p = HousePrompt.parse(text).first
+        val bad = ArrayList<String>()
+        for (k in exp.keys()) {
+            total++
+            val want = exp.get(k)
+            if (same(k, field(p, k), want)) ok++ else { missed[k] = (missed[k] ?: 0) + 1; bad.add("$k=${field(p, k)} (attendu $want)") }
+        }
+        if (ref && bad.isNotEmpty()) refFails++
+        if (bad.isNotEmpty() && (ref || bad.size >= 2)) println("   ✗ « ${text.take(90)} » : ${bad.joinToString()}")
+    }
+    println("   corpus : $ok / $total champs (${ok * 100 / maxOf(1, total)} %) sur ${lines.size} textes ; les plus ratés : " +
+        missed.entries.sortedByDescending { it.value }.take(10).joinToString { "${it.key} ${it.value}" })
+    check("corpus : ≥ 95 % des champs attendus", ok * 100 >= total * 95)
+    check("3 textes de référence : 100 % des champs couverts par les règles", refFails == 0)
 }
